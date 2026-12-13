@@ -108,6 +108,22 @@ def _security_headers() -> dict[str, str]:
     }
 
 
+def _etag_matches(header: str | None, etag: str) -> bool:
+    """RFC 9110 weak comparison: accept ``W/`` and comma-separated lists, which
+    proxies such as Caddy's ``encode`` produce when they rewrite an ETag."""
+    if not header:
+        return False
+    bare = etag.removeprefix("W/")
+    for candidate in header.split(","):
+        candidate = candidate.strip()
+        if candidate == "*" or candidate.removeprefix("W/") == bare:
+            return True
+        # Caddy's encoder suffixes the tag, e.g. "abc-gzip".
+        if candidate.removeprefix("W/").replace("-gzip", "").replace("-zstd", "") == bare:
+            return True
+    return False
+
+
 def _client_key(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
@@ -299,8 +315,14 @@ def create_app(
             dataset = load_dataset(aoi)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Area not found") from exc
-        headers = {"ETag": dataset.graph_etag, "Cache-Control": ARTIFACT_CACHE}
-        if request.headers.get("if-none-match") == dataset.graph_etag:
+        # Only a URL that names the current content version may be cached as
+        # immutable; anything else revalidates (a cheap 304 via the ETag).
+        versioned = request.query_params.get("v") == dataset.graph_version
+        headers = {
+            "ETag": dataset.graph_etag,
+            "Cache-Control": ARTIFACT_CACHE if versioned else "no-cache",
+        }
+        if _etag_matches(request.headers.get("if-none-match"), dataset.graph_etag):
             return Response(status_code=304, headers=headers)
         return Response(
             content=dataset.graph_bytes,

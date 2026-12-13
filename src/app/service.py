@@ -272,6 +272,11 @@ class AoiDataset:
     evidence: dict
     record: dict
 
+    @property
+    def graph_version(self) -> str:
+        """Short content version of the graph bytes, used in its URL."""
+        return self.graph_etag.strip('"')[:16]
+
 
 @lru_cache(maxsize=1)
 def atlas_registry() -> dict[str, tuple[Path, dict]]:
@@ -361,7 +366,9 @@ def aoi_summary(aoi: str) -> dict:
         "edge_count": dataset.graph.number_of_edges(),
         "critical_count": sum(row["is_critical"] for row in dataset.critical_nodes),
         "baseline_efficiency": dataset.baseline_efficiency,
-        "graph_url": f"/api/v1/aois/{aoi}/graph",
+        # The graph's content hash is part of its URL, so a rebuilt atlas gets a
+        # new URL and the long-lived immutable cache can never serve a stale map.
+        "graph_url": f"/api/v1/aois/{aoi}/graph?v={dataset.graph_version}",
         "critical_nodes": dataset.critical_nodes,
         "resilience_curve": dataset.resilience_curve,
         "evidence": dataset.evidence,

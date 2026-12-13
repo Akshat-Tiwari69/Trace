@@ -51,11 +51,52 @@ def test_sample_manifest_is_contract_shaped(client: TestClient) -> None:
     assert payload["label"] == "Connaught Place, Delhi"
     assert payload["node_count"] == len(payload["critical_nodes"])
     assert payload["edge_count"] > 0
-    assert payload["graph_url"] == "/api/v1/aois/delhi_cp_osm/graph"
+    assert payload["graph_url"].startswith("/api/v1/aois/delhi_cp_osm/graph?v=")
     assert payload["critical_nodes"][0]["rank"] == 1
     assert payload["resilience_curve"][0]["targeted_resilience_index"] == 1.0
     assert len(payload["bounds"]) == 4
     assert response.headers["cache-control"] == "public, max-age=60, stale-while-revalidate=300"
+
+
+def test_only_the_versioned_graph_url_is_cached_as_immutable(client: TestClient) -> None:
+    graph_url = client.get("/api/v1/aois/delhi_cp_osm").json()["graph_url"]
+    versioned = client.get(graph_url)
+    assert versioned.headers["cache-control"] == "public, max-age=31536000, immutable"
+    for url in ("/api/v1/aois/delhi_cp_osm/graph", "/api/v1/aois/delhi_cp_osm/graph?v=stale"):
+        assert client.get(url).headers["cache-control"] == "no-cache"
+    etag = versioned.headers["etag"]
+    for header in (f"W/{etag}", f'"other", {etag}', etag[:-1] + '-gzip"', "*"):
+        response = client.get(graph_url, headers={"if-none-match": header})
+        assert response.status_code == 304, header
+    assert client.get(graph_url, headers={"if-none-match": '"other"'}).status_code == 200
+
+
+def test_rebuilding_an_atlas_changes_its_graph_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.app import service
+
+    atlas_dir = Path(service.ROOT) / "data" / "atlas"
+    for path in atlas_dir.glob("delhi_cp_osm_*"):
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    monkeypatch.setattr(service, "ATLAS_DIRS", (tmp_path,))
+
+    def graph_url() -> str:
+        service.atlas_registry.cache_clear()
+        service.load_dataset.cache_clear()
+        with TestClient(create_app(start_worker=False)) as fresh:
+            return fresh.get("/api/v1/aois/delhi_cp_osm").json()["graph_url"]
+
+    try:
+        before = graph_url()
+        graph_path = tmp_path / "delhi_cp_osm_graph.geojson"
+        graph_path.write_bytes(graph_path.read_bytes() + b"\n")
+        after = graph_url()
+    finally:
+        monkeypatch.undo()
+        service.atlas_registry.cache_clear()
+        service.load_dataset.cache_clear()
+    assert before != after
 
 
 def test_unknown_aoi_is_not_interpolated_into_paths(client: TestClient) -> None:
@@ -472,7 +513,7 @@ def test_atlas_listing_has_provenance_without_loading_graphs(client: TestClient)
 def test_any_registered_atlas_can_be_explored_and_stressed(client: TestClient) -> None:
     summary = client.get("/api/v1/aois/pune_shivajinagar_osm").json()
     assert summary["label"] == "Shivajinagar, Pune" and summary["source"] == "osm"
-    assert summary["graph_url"] == "/api/v1/aois/pune_shivajinagar_osm/graph"
+    assert summary["graph_url"].startswith("/api/v1/aois/pune_shivajinagar_osm/graph?v=")
     assert client.get(summary["graph_url"]).status_code == 200
     top = summary["critical_nodes"][0]["node_id"]
     result = client.post("/api/v1/simulations", json={"aoi": "pune_shivajinagar_osm", "removed_node_ids": [top]}).json()
