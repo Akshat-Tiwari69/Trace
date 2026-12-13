@@ -7,6 +7,7 @@ import hashlib
 import inspect
 import json
 import math
+from collections.abc import Collection
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import combinations
@@ -144,21 +145,31 @@ def path_length(graph: nx.MultiGraph, path: tuple[int, ...] | list[int]) -> floa
     )
 
 
-def representative_reroute(graph: nx.MultiGraph, disabled_node: int) -> dict | None:
-    """Return the worst neighbour-pair detour, preferring disconnection."""
-    if disabled_node not in graph:
+# Endpoints searched for a multi-junction reroute (#194): at most 16 surviving
+# neighbours of the failed set, so 120 pairs, which keeps a 50-junction scenario fast.
+MAX_REROUTE_ENDPOINTS = 16
+
+
+def representative_reroute(graph: nx.MultiGraph, disabled: int | Collection[int]) -> dict | None:
+    """Return the worst detour between surviving neighbours of the failed
+    junction(s), preferring disconnection."""
+    failed = {disabled} if isinstance(disabled, int) else set(disabled)
+    failed &= set(graph)
+    if not failed:
         return None
-    neighbours = list(graph.neighbors(disabled_node))
+    neighbours = sorted(
+        {neighbour for node in failed for neighbour in graph.neighbors(node)} - failed
+    )[:MAX_REROUTE_ENDPOINTS]
     if len(neighbours) < 2:
         return None
     perturbed = graph.copy()
-    perturbed.remove_node(disabled_node)
+    perturbed.remove_nodes_from(failed)
     finite: list[dict] = []
     disconnected: list[dict] = []
 
     for origin, destination in combinations(neighbours, 2):
         baseline_path = tuple(nx.shortest_path(graph, origin, destination, weight="length_m"))
-        if disabled_node not in baseline_path:
+        if failed.isdisjoint(baseline_path):
             continue
         baseline_length = path_length(graph, baseline_path)
         if baseline_length <= 0:
@@ -430,9 +441,7 @@ def _simulate_cached(aoi: str, removed_node_ids: tuple[int, ...]) -> dict:
         "efficiency_method": "sampled" if dataset.simulation_sample_size else "exact",
         "efficiency_sample_size": dataset.simulation_sample_size,
         "efficiency_seed": dataset.simulation_seed,
-        "representative_route": (
-            representative_reroute(dataset.graph, removed[0]) if len(removed) == 1 else None
-        ),
+        "representative_route": representative_reroute(dataset.graph, removed),
     }
 
 

@@ -501,6 +501,32 @@ def test_representative_reroute_discloses_disconnection_and_finite_detour() -> N
     assert finite["travel_time_delta_pct"] == 100.0
 
 
+def test_representative_reroute_covers_multi_junction_failures() -> None:
+    # #194: 0-1-2-3 in a line with a long bypass 0-4-3; failing 1 and 2 together
+    # forces 0 -> 3 onto the bypass, which a single-failure search never reports.
+    graph = nx.MultiGraph()
+    for u, v in [(0, 1), (1, 2), (2, 3)]:
+        graph.add_edge(u, v, length_m=1.0)
+    graph.add_edge(0, 4, length_m=3.0)
+    graph.add_edge(4, 3, length_m=3.0)
+    route = representative_reroute(graph, [1, 2])
+    assert route is not None
+    assert (route["origin"], route["destination"]) == (0, 3)
+    assert route["baseline_path"] == [0, 1, 2, 3]
+    assert route["rerouted_path"] == [0, 4, 3]
+    assert route["travel_time_delta_pct"] == 100.0
+    assert representative_reroute(graph, []) is None
+
+
+def test_multi_junction_simulation_reports_route_evidence(client: TestClient) -> None:
+    payload = client.post(
+        "/api/v1/simulations", json={"aoi": "delhi_cp_osm", "removed_node_ids": [207, 257]}
+    ).json()
+    route = payload["representative_route"]
+    assert route is not None
+    assert route["disconnected"] or route["travel_time_delta_pct"] > 0
+
+
 def test_module_workers_are_served_as_javascript(tmp_path: Path) -> None:
     # Browsers refuse module workers served as text/plain (Windows' registry lacks .mjs).
     (tmp_path / "index.html").write_text("<h1>Field atlas</h1>", encoding="utf-8")
