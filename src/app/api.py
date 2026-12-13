@@ -341,7 +341,7 @@ def create_app(
     release = {**_app_release(), "model": _model_info()}
 
     app = FastAPI(
-        title="Route Resilience API",
+        title="TRACE — Route Resilience API",
         version="1.0.0",
         docs_url=None,
         redoc_url=None,

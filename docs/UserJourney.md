@@ -6,7 +6,7 @@ TRACE is a portfolio-grade technical demonstrator for transport, disaster-resili
 
 ## Journey 1 — understand the product quickly
 
-1. The visitor lands on the Panaji field atlas and immediately sees the road network, place, graph size, and current resilience state.
+1. The visitor lands on the city picker, which lists every atlas with its source, model release, junction count and worst single-junction loss, and opens one to see its road network, place, graph size and current resilience state.
 2. A short mode strip communicates the product loop: **Explore → Stress → Compare → Recover**.
 3. Selecting the highest-ranked junction from the map or table updates a plain-language field insight explaining whether it is an articulation point or a high-flow junction.
 4. The methodology link explains the metric, sample provenance, model boundary, and limitations without interrupting the workspace.

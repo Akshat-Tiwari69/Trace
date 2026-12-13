@@ -3,7 +3,7 @@
 > **Source of truth for current ownership, active work, contracts, and locked decisions.**
 > Detailed experiment evidence belongs in `Evaluation.md` and `Research.md`; this file stays concise enough to route the next task correctly.
 
-**Last updated:** 2026-10-06 · **Phase:** maintenance + A50 data work · **Overall:** the web UX + city atlas release (F14–F19, C1–C5, U1) is live at immutable commit `30bf745`; segmentation model `a4-roadseg-v4` is live on Modal; multi-city grid corpus (A50) in progress
+**Last updated:** 2026-12-13 · **Phase:** v2.0.0 completion · **Overall:** the web UX + city atlas release is live at immutable commit `30bf745` with `a4-roadseg-v4` on Modal; the Dec 2026 completion audit (issues #162–#194, roadmap #195) is being closed through PR #196 and the [v2.0.0 milestone](https://github.com/Akshat-Tiwari69/Trace/milestone/1)
 
 ---
 
@@ -13,7 +13,7 @@
 
 | Owner | Scope | Current next task |
 |---|---|---|
-| **Akshat** | Everything: `src/pipeline/` (P1–P3), `src/app/`, `web/`, data tooling, notebooks, deployment, shared configuration and docs | A50 — gated retrain on the Mumbai grid corpus |
+| **Akshat** | Everything: `src/pipeline/` (P1–P3), `src/app/`, `web/`, data tooling, notebooks, deployment, shared configuration and docs | V2 — close the [v2.0.0 milestone](https://github.com/Akshat-Tiwari69/Trace/milestone/1), then release `v2.0.0` |
 
 ---
 
@@ -145,7 +145,8 @@ Status: ✅ done · 🔄 active · ⏳ ready · 🔒 blocked · ⏸ parked/super
 | **C4** | ✅ | v4 imagery atlases on the host | Akshat | C3 | 13 imagery atlases (52 files) copied to `~/Trace/data/atlas_private/`; all graph SHA-256s match the local build |
 | **O3** | ✅ | Deploy the web UX + city atlas release | Akshat | F14–F19, C1–C5, U1 merged | #150–#160 merged (owner-authorized admin merge; merged tree identical to the CI-tested #160 head); `DEPLOY_REF` `30bf7453b50d5865aa526b3f8e7dd60adb1a10a1` rolled out healthy; live picker, imagery studio, simulation and map worker verified |
 | **O2** | ✅ | Deploy F12 to production | Akshat | F12 merged | `DEPLOY_REF` `828fd531e2213068c9bdb4cb1b9498be5b4ccbfb` rolled out healthy 2026-09-28 22:27:56 UTC; a fresh public visit has no `failed=0` and a J-278-only stress test shows RI 0.985 / 1.5% loss |
-| **A50** | 🔄 | Scripted Greater Mumbai 1024 m grid corpus (replaces a manual QGIS tiling project) | Akshat | — | Pipeline + tests merged; 127-chip label-agreement check recorded; city build run locally; v3.2 recipe + `--extra-train-dirs` retrain gated on the current-scorer chip APLS |
+| **A50** | ✅ | Scripted Greater Mumbai 1024 m grid corpus (replaces a manual QGIS tiling project) | Akshat | — | Pipeline + tests merged; 127-chip label-agreement check recorded; city build run locally; v3.2 recipe + `--extra-train-dirs` retrain gated on the current-scorer chip APLS; shipped as v3.3 (R33), and the corpus fed v4 (A51/R34) |
+| **V2** | 🔄 | Close the Dec 2026 completion audit and release v2.0.0 | Akshat | O3, R34 | Every issue in the [v2.0.0 milestone](https://github.com/Akshat-Tiwari69/Trace/milestone/1) is closed (P1 + P2; P3 goes to Backlog), `main` is updated by the owner stage-gate and `v2.0.0` is tagged and deployed. Open issues live in GitHub Issues, not `bugs.md` |
 | **R34** | ✅ | Release `a4-roadseg-v4` (A51) to production | Akshat | A51 | Pre-release asset + checksum; Modal staging run on the production image matches local inference (2 boundary pixels); production deploy; live upload; promoted to Latest; docs point at v4 |
 | **R33** | ✅ | Release `a4-roadseg-v3.3` (A50d) to production | Akshat | A50 | Release asset + checksum published; Modal staging run pixel-identical to local; production deploy; live upload returns threshold 0.50 and a finished analysis; docs point at v3.3 |
 | **A51** | ✅ | Train MiT-B5 from ImageNet on Modal with everything learned so far (result: best model on every metric; research-only, restricted data) | Akshat | A50 | `deploy/modal_train.py` pilot passes end to end; review fixes (atomic checkpoints, run record + CPU pre-flight, seeded init/augmentation, road-free tiles kept, pooled val IoU, per-epoch candidates picked by validation-chip APLS, DeepGlobe vs v3.3) tested; full run scored on the 127 chips, held-out IoU and Kolkata vs v3.3/A50e |
@@ -205,7 +206,10 @@ flowchart LR
 | v3.3 deployed (A50d) | 🔒 2026-10-02 | Licensed gate win: same training sources as v3.2, chip APLS 0.3375 vs 0.2821 (+0.0555, CI excludes zero) and higher RGB/gray IoU. Supersedes "v3.2 remains deployed". Models trained on the restricted grid corpus (A50c/A50e) stay research-only |
 | Mumbai is a development benchmark | 🔒 | Repeated model consultation invalidates untouched-test claims |
 | Promotion metric = strict common-unit chip APLS with paired uncertainty | 🔒 | Prevents tile/chip frame confounds and requires coverage/comparability |
-| Graph-first is the next model direction | 🔒 for A46 | A18 frozen and LoRA runs beat v3.2 on common-unit routing; absolute routing remains too low for deployment |
+| Graph-first is the next model direction | superseded 2026-12-13 | A18 frozen and LoRA runs beat v3.2 on common-unit routing; absolute routing remains too low for deployment |
+| Graph-first track parked as future work | 🔒 2026-12-13 (with PR #196) | SAM-Road++ has no license and the best run reaches ~30% of achievable routing; resume only from a licensed implementation (closing note in `Research.md`, #192) |
+| "Worst single failure" = the junction whose loss costs the most efficiency | 🔒 2026-12-13 | Found by failing every junction once (uploads: top 20 by betweenness + top 20 cut vertices); the old top-betweenness number is kept as `top_ranked_loss` (#163) |
+| GitHub Issues is the single open-issue ledger | 🔒 2026-12-13 | `bugs.md` keeps closed findings only; every former open item links to its issue (#174) |
 | Immutable deployment refs with rollback | 🔒 | Production must not auto-deploy moving `dev` |
 | Akshat is the sole owner of every area | 🔒 2026-09-29 | Supersedes the Akshat/Shaivi/Saanvi lane split and the coordinator cross-lane authorization; one owner reviews and approves all work |
 
@@ -214,15 +218,22 @@ flowchart LR
 ## §9 · Status Snapshot
 
 - **Product:** end-to-end batch and hosted-upload paths exist; the app opens on a city picker over 13 areas (v4 imagery + OSM atlases) and uploads can be stress-tested; the Panaji sample remains the batch/test fixture.
-- **Quality:** release gates pass: 440 Python tests, frontend lint/typecheck, 28 unit tests, production build/budgets, and 8 Chromium journeys in CI (map height, basemap fallback, phone layout, picker, shared scenarios, upload stress test).
+- **Quality:** release gates pass: 495 Python tests (4 skipped) at 72.6% coverage with `ruff`/`mypy`, `pip-audit` and `npm audit` clean, CodeQL, frontend lint/typecheck, 30 unit tests, production build/budgets, 8 Playwright journeys in each of Chromium, Firefox, WebKit and Mobile Safari, 3 full-stack journeys against the real API, and Lighthouse.
 - **Deployment:** Oracle is live at exact commit `30bf7453b50d5865aa526b3f8e7dd60adb1a10a1` (O3; rollback `12d0a5c`) on a fully patched Ubuntu 24.04 host running kernel `7.0.0-1011-oracle`; health, atlas listing, an imagery-atlas simulation, the maplibre 6 worker and the picker/studio were verified live. SSH/listener hardening and strict Host/SNI rejection are unchanged.
 - **Model:** `a4-roadseg-v4` is deployed on Modal (A51 MiT-B5, threshold 0.55; owner decision, restricted training data; rollback `a4-roadseg-v3.3`). The A46 graph-first comparison predates scorer changes and is unverified; SAM-Road++ remains undeployable (no published license).
 - **Evidence gap:** no untouched new-city/new-sensor final test and no labeled real Cartosat-PAN evaluation.
-- **Immediate work:** A50 — finish the gated retrain on the local GPU and score it under the current scorer; re-score the A18/A46 graphs under the same scorer. Open follow-ups (Python dependency scanning, uptime monitoring, lint-time `braces` advisories) are listed in `bugs.md`.
+- **Immediate work:** V2 — merge PR #196 into `dev`, then the owner-only steps in the [v2.0.0 milestone](https://github.com/Akshat-Tiwari69/Trace/milestone/1) (Modal redeploy of the pinned image, `main` stage-gate, `v2.0.0` tag and deploy, repository settings). Licensing (#171, #172) is open.
 
 ---
 
 ## §10 · Daily Log
+
+**2026-12-13 (Akshat — V2: completion-audit fixes, PR #196)**
+
+- One PR into `dev` fixes the cloud-fixable P1/P2/P3 audit issues: versioned graph caching (#162); the true worst single failure (#163; Delhi CP 3.4% → 10.7% at J-207, 11 of 13 atlases changed); a transactional `update.sh` with web releases, alerting and a runbook (#164, #175); upload retention, disk and GPU budgets, failure reasons, `/api/v1/version` and a release badge (#169, #170, #178, #181, #189); pinned Modal image and endpoint guards (#167, #183); torch 2.13 and Pillow/geopandas updates with `pip-audit` clean (#165, #190, #193); Next 16.5 and runtime-loaded MapLibre with strict hashed CSP (#166, #184, #185); four-browser and full-stack e2e (#182); `ruff`/`mypy`/coverage/CodeQL/Dependabot in CI (#168, #187); the Methodology page and model card (#179); docs reconciled with production and open items moved to GitHub Issues (#174); one product name with link previews, robots and sitemap (#180); SECURITY, CONTRIBUTING and templates (#188); graph-first track parked (#192).
+- Firefox's headless WebGL was off in CI, which left the map loading forever; the map now says when a browser cannot start it, and Firefox CI forces its software renderer.
+- Needs the owner: merge, Modal redeploy and latency check, `main` stage-gate and the `v2.0.0` tag, Dependabot/secret-scanning settings, branch cleanup, repo topics, demo video, licensing.
+
 
 **2026-10-06 (Akshat — C4/O3: imagery atlases and deploy)**
 

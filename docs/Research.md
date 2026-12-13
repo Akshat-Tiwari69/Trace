@@ -10,7 +10,7 @@ Road extraction methods fall into three broad families:
 2. **Connectivity-aware segmentation:** add topology-oriented architectures or losses, but still produce a mask.
 3. **Direct graph prediction:** predict nodes/edges/connectivity without making a binary mask the product boundary.
 
-Route Resilience began with a segmentation→classical-graph pipeline because it was reproducible on modest compute and easy to inspect. The project’s own evidence now shows the limit of that choice: several changes improved pixels without improving routing, while A18 direct graph prediction improved the same-unit routing comparison. The next research phase is graph-first, with v3.2 retained as the deployable fallback.
+Route Resilience began with a segmentation→classical-graph pipeline because it was reproducible on modest compute and easy to inspect. The project’s own evidence now shows the limit of that choice: several changes improved pixels without improving routing, while A18 direct graph prediction improved the same-unit routing comparison. Graph-first was the research direction through A46; it is now parked as future work (see [the closing note](#closing-note-graph-first-track-parked-2026-12-13)), and production runs the mask model `a4-roadseg-v4`.
 
 ## Reference methods
 
@@ -160,6 +160,34 @@ The shortest responsible model-improvement queue is:
 4. Reconsider [DeH4R](https://github.com/godx-7/DeH4R), GLD-Road or LineGraph2Road only after each publishes an explicit usable license plus reproducible code/checkpoints. Keep RNGDet++ as a historical checkpoint comparator only because its repository combines GPL text with an additional non-commercial restriction.
 
 Published paper scores are directional evidence only. Every candidate must pass this repository's frozen chip IDs, coordinate transform, GT-self normalization, complete-coverage rule and paired uncertainty gate; no external APLS percentage is directly convertible to the values above.
+
+## Closing note: graph-first track parked (2026-12-13)
+
+**Decision for v2.0.0 (proposed in PR #196; merging it confirms it):** the graph-first track (A18/A46) is parked as future work, not continued. Production stays on the mask pipeline (`a4-roadseg-v4`, rollback `a4-roadseg-v3.3`). This closes `bugs.md` items A46-M1, A46-M2 and A46-R1 ([#192](https://github.com/Akshat-Tiwari69/Trace/issues/192)).
+
+Final numbers, all on the 127 repeatedly consulted SpaceNet-5 Mumbai development chips (common chip/vector-GT frame):
+
+| Candidate | Raw APLS | Normalized by GT-self ceiling |
+|---|---:|---:|
+| v3.2 mask model (reference) | 0.0121 | 0.0185 |
+| A18 frozen encoder | 0.0502 | 0.0862 |
+| A18 LoRA r=4, epoch 18 | 0.1051 | 0.1808 |
+| A46 LoRA, epoch 22, topology threshold 0.60 | 0.1812 | 0.3015 |
+
+Exact intervals are in [Evaluation.md](Evaluation.md).
+
+Why it stops here:
+
+- **License blocker.** SAM-Road++ has no published license, so its code and any weights derived from it cannot be redistributed or deployed. This alone rules it out for production.
+- **Absolute routing is still low.** Even the best run reaches about 30% of the achievable routing, and its main error is under-connection (many more components than the ground truth).
+- **The comparison is not re-verified.** These scores predate later scorer changes and have not been re-scored; treat them as directional.
+- **Artifacts are local only.** The A18/A46 configs and result JSON live in the owner's local research workspace and were never committed in a license-safe form.
+
+To resume (a separate post-v2 milestone, not v2.0.0 work):
+
+1. Start from a clearly licensed implementation: the MIT-licensed [SAM-Road](https://github.com/htcr/sam_road) SpaceNet checkpoint first, as listed in the A46 outcome above.
+2. Commit the shareable configs, split IDs and result JSON (no upstream code or weights) before running anything new, so results are reproducible.
+3. Re-score the old A18/A46 graphs and the new baseline with the current chip-APLS scorer, then apply the A46 stop/go gates unchanged.
 
 ## Compute guidance
 
