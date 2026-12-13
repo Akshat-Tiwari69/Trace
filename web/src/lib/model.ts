@@ -135,3 +135,28 @@ export function criticalityCsv(
   ].map(csvCell).join(","));
   return [header.join(","), ...body].join("\r\n") + "\r\n";
 }
+
+// The API accepts at most this many failed junctions per scenario.
+export const MAX_FAILED_JUNCTIONS = 50;
+
+const EARTH_RADIUS_M = 6_371_008.8;
+
+// Junctions within radiusM metres of the centre junction, centre included, for an
+// area failure (#176). x/y are longitude/latitude; at neighbourhood scale the
+// equirectangular approximation is well under a metre off.
+export function junctionsWithin<T extends { node_id: number; x: number; y: number }>(
+  nodes: readonly T[],
+  center: T,
+  radiusM: number,
+): number[] {
+  const toRad = Math.PI / 180;
+  const cosLat = Math.cos(center.y * toRad);
+  return nodes
+    .filter((node) => {
+      const dx = (node.x - center.x) * toRad * cosLat * EARTH_RADIUS_M;
+      const dy = (node.y - center.y) * toRad * EARTH_RADIUS_M;
+      return Math.hypot(dx, dy) <= radiusM;
+    })
+    .map((node) => node.node_id)
+    .sort((a, b) => a - b);
+}

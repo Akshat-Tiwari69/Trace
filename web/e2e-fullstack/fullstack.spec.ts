@@ -67,3 +67,20 @@ test("a shared scenario URL reproduces the worst single failure", async ({ page 
   // J-207 is Delhi CP's true worst single failure (#163): about 10.7% lost.
   await expect(page.getByText(/10\.\d% efficiency lost/)).toBeVisible({ timeout: 20_000 });
 });
+
+test("an area failure fails every junction in the radius and survives a reload", async ({ page }) => {
+  await page.goto(`/?city=${CITY}&mode=stress&junction=207`);
+  const area = page.getByRole("group", { name: "Area failure" });
+  await area.getByLabel(/Radius around J-207/).selectOption("200");
+  const fail = area.getByRole("button", { name: /^Fail all \d+ within 200 m$/ });
+  const count = Number((await fail.textContent())?.match(/\d+/)?.[0]);
+  expect(count).toBeGreaterThan(1);
+  await fail.click();
+  await expect(page.getByLabel("Failed junctions").getByRole("button", { name: /^J-\d+/ })).toHaveCount(count);
+  await page.getByRole("button", { name: "Run stress test" }).click();
+  await expect(page.getByText(/% efficiency lost/)).toBeVisible({ timeout: 20_000 });
+
+  await expect.poll(() => new URL(page.url()).searchParams.get("failed")?.split(",").length).toBe(count);
+  await page.reload();
+  await expect(page.getByText(/% efficiency lost/)).toBeVisible({ timeout: 20_000 });
+});

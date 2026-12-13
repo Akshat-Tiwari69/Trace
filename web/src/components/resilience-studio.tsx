@@ -135,6 +135,10 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
     if (mode === "recover") void runFor(next);
   }, [mode, removedNodes, runFor]);
 
+  const addArea = useCallback((nodeIds: number[]) => {
+    setRemovedNodes((current) => [...new Set([...current, ...nodeIds])].sort((a, b) => a - b));
+  }, []);
+
   const changeMode = useCallback((next: WorkspaceMode) => {
     setMode(next);
     if (next === "recover") void runFor(removedNodes);
@@ -222,6 +226,7 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
             onToggleRemoved={toggleRemoved}
             onRun={() => void runFor(removedNodes)}
             onReset={resetScenario}
+            onAddArea={addArea}
           />
           {mode === "compare" ? <CompareControl value={compareValue} onChange={setCompareValue} /> : null}
           <LayerToggles layers={layers} onChange={setLayers} />

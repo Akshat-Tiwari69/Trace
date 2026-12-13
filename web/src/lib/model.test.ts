@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clampResilience, criticalityCsv, formatCoordinates, formatMetric, groupAtlases, initialAoi, parseNodeIds, scenarioGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
+import { clampResilience, criticalityCsv, formatCoordinates, formatMetric, groupAtlases, initialAoi, junctionsWithin, parseNodeIds, scenarioGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
 
 describe("workspace model helpers", () => {
   it("never turns an empty or malformed URL list into junction 0", () => {
@@ -73,6 +73,16 @@ describe("atlas helpers", () => {
     expect(initialAoi("?city=pune_shivajinagar_osm&mode=stress")).toBe("pune_shivajinagar_osm");
     expect(initialAoi("?mode=stress&failed=278")).toBeNull();
     expect(initialAoi("?city=../etc")).toBeNull();
+  });
+
+  it("finds the junctions inside an area failure radius", () => {
+    // 0.001° of latitude is about 111 m; at 28.6° N, 0.001° of longitude is about 98 m.
+    const node = (node_id: number, x: number, y: number) => ({ node_id, x, y });
+    const centre = node(5, 77.2, 28.6);
+    const nodes = [centre, node(9, 77.2, 28.601), node(2, 77.201, 28.6), node(4, 77.2, 28.603)];
+    expect(junctionsWithin(nodes, centre, 100)).toEqual([2, 5]);
+    expect(junctionsWithin(nodes, centre, 150)).toEqual([2, 5, 9]);
+    expect(junctionsWithin(nodes, centre, 400)).toEqual([2, 4, 5, 9]);
   });
 
   it("formats the area centre", () => {
