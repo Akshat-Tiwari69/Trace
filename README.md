@@ -76,7 +76,7 @@ cd ..
 python -m uvicorn src.app.api:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000`. The committed OSM city atlases need no model, GPU, or Modal secret. **Analyze imagery** requires `MODAL_SEG_URL` and `MODAL_SEG_KEY`.
+Open `http://127.0.0.1:8000`. The committed OSM city atlases need no model, GPU, or Modal secret. **Analyze imagery** requires `MODAL_SEG_URL` and `MODAL_SEG_KEY`. It takes a PNG, JPEG or GeoTIFF; a GeoTIFF (north-up, an EPSG-coded UTM/metric or geographic CRS, 8-bit RGB/grey or 16-bit grey) is measured in true metres and opens in the studio.
 
 ## Run your own image through P1→P3
 

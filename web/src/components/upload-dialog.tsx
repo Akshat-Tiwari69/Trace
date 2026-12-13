@@ -21,7 +21,13 @@ import { formatMetric } from "@/lib/model";
 
 const MAX_BYTES = 11 * 1024 * 1024;
 const MAX_SIDE = 4096;
-const IMAGE_TYPES = new Set(["image/jpeg", "image/png"]);
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/tiff"]);
+
+// Browsers can't decode TIFF, so a GeoTIFF gets no preview or pixel check here;
+// the server checks its size and reads its georeference (#177).
+export function isTiff(file: { name: string; type: string }) {
+  return file.type === "image/tiff" || /\.tiff?$/i.test(file.name);
+}
 
 type Props = { open: boolean; onClose: () => void };
 
@@ -93,7 +99,7 @@ export function UploadDialog({ open, onClose }: Props) {
 
   function rememberFile(next: File | null) {
     if (previewRef.current) URL.revokeObjectURL(previewRef.current);
-    previewRef.current = next ? URL.createObjectURL(next) : null;
+    previewRef.current = next && !isTiff(next) ? URL.createObjectURL(next) : null;
     setPreview(previewRef.current);
     setFile(next);
   }
@@ -108,10 +114,10 @@ export function UploadDialog({ open, onClose }: Props) {
       rememberFile(null);
       return;
     }
-    if (!IMAGE_TYPES.has(next.type)) {
+    if (!IMAGE_TYPES.has(next.type) && !isTiff(next)) {
       event.target.value = "";
       rememberFile(null);
-      setError("Choose a PNG or JPEG image.");
+      setError("Choose a PNG, JPEG or GeoTIFF image.");
       return;
     }
     if (next.size > MAX_BYTES) {
@@ -120,7 +126,7 @@ export function UploadDialog({ open, onClose }: Props) {
       setError("That image is larger than the 11 MiB upload limit.");
       return;
     }
-    if (typeof createImageBitmap === "function") {
+    if (!isTiff(next) && typeof createImageBitmap === "function") {
       const bitmap = await createImageBitmap(next);
       const tooLarge = bitmap.width > MAX_SIDE || bitmap.height > MAX_SIDE;
       setImageSize([bitmap.width, bitmap.height]);
@@ -231,7 +237,7 @@ export function UploadDialog({ open, onClose }: Props) {
 
         {result ? (
           <section className="upload-result" aria-live="polite">
-            <div className="result-stamp"><span>Analysis</span><strong>Complete</strong><small>Image-space network · no fake georeference</small></div>
+            <div className="result-stamp"><span>Analysis</span><strong>Complete</strong><small>{result.georeferenced ? "Georeferenced from your GeoTIFF" : "Image-space network · no fake georeference"}</small></div>
             {preview ? (
               <UploadOverlay
                 image={preview}
@@ -249,7 +255,7 @@ export function UploadDialog({ open, onClose }: Props) {
               <div><dt>Critical</dt><dd>{result.summary.critical_junctions ?? "—"}</dd></div>
               <div><dt>Single points</dt><dd>{result.summary.articulation_points ?? "—"}</dd></div>
               <div><dt>Worst junction</dt><dd>{result.summary.worst_junction == null ? "—" : `J-${result.summary.worst_junction}`}</dd></div>
-              <div><dt>Scale estimate</dt><dd>{result.resolution_m} m/px</dd></div>
+              <div><dt>{result.georeferenced ? "Pixel size" : "Scale estimate"}</dt><dd>{formatMetric(result.resolution_m, { digits: 2 })} m/px</dd></div>
             </dl>
             {result.criticality.length ? (
               <section className="upload-stress" aria-labelledby="upload-stress-title">
@@ -270,6 +276,7 @@ export function UploadDialog({ open, onClose }: Props) {
               </section>
             ) : null}
             <div className="result-actions">
+              {result.studio_url ? <a className="studio-link" href={result.studio_url}>Open in the studio</a> : null}
               <a href={result.exports.geojson} download>Download GeoJSON</a>
               <a href={result.exports.json} download>Download evidence JSON</a>
               <button type="button" onClick={reset}>Analyze another image</button>
@@ -279,15 +286,15 @@ export function UploadDialog({ open, onClose }: Props) {
           <form className="upload-form" onSubmit={analyze}>
             <label className={`upload-drop ${preview ? "has-preview" : ""}`}>
               {preview ? <img src={preview} alt="Selected satellite image preview" /> : <span className="upload-cross" aria-hidden="true">＋</span>}
-              <span><strong>{file?.name ?? "Choose a satellite image"}</strong><small>PNG or JPEG · up to 11 MiB and 4096² px</small></span>
-              <input ref={fileInputRef} type="file" accept="image/png,image/jpeg" disabled={busy} onChange={(event) => void chooseFile(event)} />
+              <span><strong>{file?.name ?? "Choose a satellite image"}</strong><small>PNG, JPEG or GeoTIFF · up to 11 MiB and 4096² px</small></span>
+              <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/tiff,.tif,.tiff" disabled={busy} onChange={(event) => void chooseFile(event)} />
             </label>
 
             <div className="resolution-control">
               <label htmlFor="resolution">Estimated ground resolution</label>
               <output htmlFor="resolution">{resolution.toFixed(1)} m / pixel</output>
               <input id="resolution" type="range" min="0.1" max="2" step="0.1" value={resolution} disabled={busy} onChange={(event) => setResolution(Number(event.target.value))} />
-              <p>Use 0.5 m/px for a typical neighbourhood-scale satellite capture. This scale affects distance estimates.</p>
+              <p>Use 0.5 m/px for a typical neighbourhood-scale satellite capture. This scale affects distance estimates. A GeoTIFF uses its own pixel size and opens on the map.</p>
             </div>
 
             <label className="consent-row">

@@ -102,8 +102,12 @@ def test_upload_mask_to_graph_and_metrics_characterization():
         for key in ("efficiency_method", "efficiency_k", "efficiency_seed")
     } == {"efficiency_method": "exact", "efficiency_k": None, "efficiency_seed": 42}
 
+    assert {
+        key: result.summary[key] for key in ("georeferenced", "coordinate_system", "source_crs")
+    } == {"georeferenced": False, "coordinate_system": "image-space metres", "source_crs": None}
+    # Was d2416af0… before #177 added the three keys above; graph and metrics unchanged.
     assert _digest(payload) == (
-        "d2416af0eebb9091ece09b2d202b5c16537b6f4c77d78676ab49b7f455d095fe"
+        "7bf434d66a78680a094be1e8222977ba86dc57216698ef4b63597cb096ad6398"
     )
 
 

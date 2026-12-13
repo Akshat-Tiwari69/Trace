@@ -1,6 +1,7 @@
 # Shared CPU graph, geospatial, image, and numerical runtime.
 
 geopandas==1.1.2
+affine==3.0.1
 pyogrio==0.9.0
 shapely==2.0.5
 networkx==3.3

@@ -117,6 +117,9 @@ export type AnalysisResult = {
   };
   criticality: CriticalNode[];
   graph_url: string;
+  /** True for GeoTIFF uploads, which can open in the studio (#177). */
+  georeferenced?: boolean;
+  studio_url?: string | null;
   exports: { json: string; geojson: string };
 };
 
@@ -228,6 +231,12 @@ export function submitAnalysis(
 
 export function fetchAnalysis(path: string, signal?: AbortSignal): Promise<AnalysisJob> {
   return fetchJson(checkedAnalysisUrl(path), { cache: "no-store", signal });
+}
+
+// A GeoTIFF upload in the atlas shape, so the studio can open it (#177).
+export function fetchAnalysisAtlas(jobId: string): Promise<AoiSummary> {
+  if (!/^[0-9a-f]{32}$/.test(jobId)) throw new ApiError("Invalid analysis identifier", 400);
+  return fetchJson(`/api/v1/analyses/${jobId}/atlas`);
 }
 
 export function fetchAnalysisResult(path: string, signal?: AbortSignal): Promise<AnalysisResult> {

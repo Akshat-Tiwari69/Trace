@@ -16,8 +16,10 @@ import { ScenarioPanel } from "@/components/scenario-panel";
 import { UploadDialog } from "@/components/upload-dialog";
 import {
   ApiError,
+  fetchAnalysisAtlas,
   fetchAoi,
   fetchGraph,
+  runAnalysisSimulation,
   runSimulation,
   type AoiSummary,
   type GeoJsonCollection,
@@ -44,7 +46,12 @@ function readInitialState() {
   };
 }
 
-export function ResilienceStudio({ aoi }: { aoi: string }) {
+// A committed city atlas (?city=) or a georeferenced upload (?analysis=, #177).
+export type StudioSource = { kind: "atlas"; aoi: string } | { kind: "analysis"; jobId: string };
+
+export function ResilienceStudio({ source }: { source: StudioSource }) {
+  const sourceKey = source.kind === "atlas" ? source.aoi : source.jobId;
+  const isAtlas = source.kind === "atlas";
   const [summary, setSummary] = useState<AoiSummary | null>(null);
   const [graph, setGraph] = useState<GeoJsonCollection | null>(null);
   const [mode, setMode] = useState<WorkspaceMode>("explore");
@@ -68,7 +75,9 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
     setBusy(true);
     setError(null);
     try {
-      const next = await runSimulation(aoi, nodes);
+      const next = isAtlas
+        ? await runSimulation(sourceKey, nodes)
+        : await runAnalysisSimulation(sourceKey, nodes);
       if (run === simulationRun.current) setSimulation(next);
     } catch (reason) {
       if (run === simulationRun.current) {
@@ -77,7 +86,7 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
     } finally {
       if (run === simulationRun.current) setBusy(false);
     }
-  }, [aoi]);
+  }, [isAtlas, sourceKey]);
 
   useEffect(() => {
     const initial = readInitialState();
@@ -88,7 +97,7 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
       setSelectedNode(initial.selected);
       setRemovedNodes(initial.failed);
     });
-    fetchAoi(aoi)
+    (isAtlas ? fetchAoi(sourceKey) : fetchAnalysisAtlas(sourceKey))
       .then(async (value) => ({ value, graph: await fetchGraph(value.graph_url) }))
       .then(({ value, graph: graphData }) => {
         if (!active) return;
@@ -107,17 +116,17 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
         if (active) setError(reason instanceof Error ? reason.message : "The atlas could not be loaded");
       });
     return () => { active = false; };
-  }, [aoi, runFor]);
+  }, [isAtlas, sourceKey, runFor]);
 
   useEffect(() => {
     if (!summary) return;
-    const params = new URLSearchParams({ city: aoi });
+    const params = new URLSearchParams(isAtlas ? { city: sourceKey } : { analysis: sourceKey });
     if (mode !== "explore") params.set("mode", mode);
     if (selectedNode != null) params.set("junction", String(selectedNode));
     if (removedNodes.length) params.set("failed", removedNodes.join(","));
     const query = params.toString();
     window.history.replaceState(null, "", `?${query}`);
-  }, [aoi, mode, removedNodes, selectedNode, summary]);
+  }, [isAtlas, sourceKey, mode, removedNodes, selectedNode, summary]);
 
   // A result for a different failure set must not read as current.
   const stale = simulation != null && scenarioKey(simulation.removed_node_ids) !== scenarioKey(removedNodes);
@@ -320,7 +329,11 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
             <h2>How quickly does the city fragment?</h2>
             <p>Targeted loss should fall faster than the seeded random reference.</p>
           </div>
-          <ResilienceChart rows={summary.resilience_curve} activeStep={removedNodes.length} />
+          {summary.resilience_curve.length ? (
+            <ResilienceChart rows={summary.resilience_curve} activeStep={removedNodes.length} />
+          ) : (
+            <p className="timeline-empty">Uploaded networks have no precomputed failure curve. Use Stress to test any set of junctions.</p>
+          )}
           <div className="timeline-readout">
             <span>Scenario step</span>
             <strong>{String(removedNodes.length).padStart(2, "0")}</strong>

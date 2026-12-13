@@ -186,4 +186,6 @@ curl -fsS -D /tmp/trace-headers \
 
 Poll the returned `status_url`, then open `result_url` and `graph_url`. Verify finite resilience in `[0,1]`, criticality rows, image-space GeoJSON, Modal cold/warm inference, queue recovery after an app restart, and browser rendering at mobile and desktop sizes.
 
+Then repeat it with a public-domain GeoTIFF crop (`type=image/tiff`, a `.tif` name): the result must report `georeferenced: true` and a `studio_url`, and `/?analysis=<job id>` must open the network in the right place on the basemap. The app host reads GeoTIFF tags with Pillow and `pyproj`, with no GDAL; `affine` comes in with `requirements-core.txt`.
+
 The rollout is complete only when the checked-out commit equals the approved ref, the public page/API/upload succeed, Host/SNI mismatch returns 421, ports 8000 and legacy 8501 are externally closed, and the deployed application ref, Modal ref, checkpoint SHA-256, and timestamp are recorded in the project tracker.

@@ -474,6 +474,7 @@ def simulate_analysis(result: Any, removed_node_ids: list[int]) -> dict:
         "efficiency_method": policy["method"],
         "efficiency_sample_size": policy["k"],
         "efficiency_seed": policy["seed"] if policy["k"] else None,
+        "representative_route": representative_reroute(graph, removed),
     }
 
 
@@ -511,10 +512,65 @@ def analysis_payload(result: Any, job_id: str) -> dict:
         "summary": {key: _json_value(value) for key, value in result.summary.items()},
         "criticality": criticality,
         "graph_url": f"{base}/graph",
+        "georeferenced": _georeferenced(result),
+        # Only georeferenced (GeoTIFF) uploads have a real place on the map (#177).
+        "studio_url": f"/?analysis={job_id}" if _georeferenced(result) else None,
         "exports": {
             "json": f"{base}/result",
             "geojson": f"{base}/graph",
         },
+    }
+
+
+def _georeferenced(result: Any) -> bool:
+    return bool(result.summary.get("georeferenced"))
+
+
+def analysis_atlas(result: Any, job_id: str, model: dict | None = None) -> dict:
+    """A georeferenced upload in the studio's atlas shape (#177): a temporary
+    area with no precomputed failure curve, deleted with the job."""
+    if not _georeferenced(result):
+        raise ValueError("This analysis has no georeference")
+    graph = result.graph
+    xs = [float(data["x"]) for _, data in graph.nodes(data=True)]
+    ys = [float(data["y"]) for _, data in graph.nodes(data=True)]
+    policy = efficiency_sampling_policy(graph)
+    rows = analysis_payload(result, job_id)["criticality"]
+    critical_nodes = [
+        {
+            "node_id": int(row["node_id"]),
+            "betweenness": _finite(row["betweenness"], "betweenness"),
+            "rank": int(row["rank"]),
+            "is_critical": bool(row["is_critical"]),
+            "is_articulation": bool(row.get("is_articulation", False)),
+            "x": _finite(row["x"], "x"),
+            "y": _finite(row["y"], "y"),
+        }
+        for row in rows
+    ]
+    return {
+        "aoi": f"analysis-{job_id}",
+        "label": "Your uploaded GeoTIFF",
+        "area": None,
+        "region": None,
+        "source": "imagery",
+        "model": model,
+        "seen_in_training": None,
+        "note": "Deleted 24 hours after upload.",
+        "coordinate_system": "EPSG:4326",
+        "source_crs": result.summary.get("source_crs"),
+        "resolution_m": _finite(result.resolution_m, "resolution_m"),
+        "bounds": [min(xs), min(ys), max(xs), max(ys)],
+        "node_count": graph.number_of_nodes(),
+        "edge_count": graph.number_of_edges(),
+        "critical_count": sum(row["is_critical"] for row in critical_nodes),
+        "baseline_efficiency": _finite(
+            global_efficiency(graph, k=policy["k"], seed=policy["seed"]), "baseline_efficiency"
+        ),
+        "graph_url": f"/api/v1/analyses/{job_id}/graph",
+        "critical_nodes": sorted(critical_nodes, key=lambda row: row["rank"]),
+        "resilience_curve": [],
+        "evidence": {},
     }
 
 
@@ -533,7 +589,7 @@ def _edge_coordinates(graph: nx.MultiGraph, u: int, v: int, geometry: Any) -> li
 
 
 def analysis_graph_geojson(result: Any) -> dict:
-    """Return an uploaded graph in its honest image-space metre coordinates."""
+    """Return an uploaded graph in image-space metres, or WGS84 lon/lat for a GeoTIFF."""
     graph = result.graph
     features: list[dict] = []
     for node_id, data in graph.nodes(data=True):
@@ -578,7 +634,7 @@ def analysis_graph_geojson(result: Any) -> dict:
         "type": "FeatureCollection",
         "features": features,
         "metadata": {
-            "coordinate_system": "image-space metres",
+            "coordinate_system": "EPSG:4326" if _georeferenced(result) else "image-space metres",
             "resolution_m": _finite(result.resolution_m, "resolution_m"),
         },
     }

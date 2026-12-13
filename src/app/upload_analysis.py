@@ -15,6 +15,7 @@ placement.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 import threading
 
 import networkx as nx
@@ -84,6 +85,7 @@ def analyze_mask(
     mask01: np.ndarray,
     resolution_m: float = 0.5,
     critical_fraction: float = 0.10,
+    georef: dict | None = None,
 ) -> AnalysisResult:
     """Run mask → skeleton → heal → simplify → criticality → resilience, in memory.
 
@@ -96,6 +98,10 @@ def analyze_mask(
     work runs). Raises ``AnalysisBusyError`` when another analysis is already
     running on this box (A36 concurrency guard) — checked after the
     size guard so an oversized mask is rejected without taking the slot.
+
+    With a GeoTIFF's ``georef`` (``{"crs": "EPSG:…", "transform": [a, b, c, d, e, f]}``,
+    #177) the graph is built in metres in a local UTM zone, so ``resolution_m`` is
+    the true pixel size, and is then reprojected to WGS84 lon/lat for the map.
     """
     mask01 = np.asarray(mask01)
     if mask01.size > MAX_MASK_PIXELS:
@@ -123,13 +129,24 @@ def analyze_mask(
         )
 
         binary = (mask01 > 0).astype(np.uint8)
+        transform = metric_crs = None
+        if georef:
+            from affine import Affine
+
+            from src.pipeline.p2_graph.skeleton_graph import ensure_metric_transform
+
+            height, width = binary.shape[:2]
+            transform, metric_crs = ensure_metric_transform(
+                Affine(*georef["transform"]), georef["crs"], width, height
+            )
+            resolution_m = math.sqrt(abs(transform.a * transform.e - transform.b * transform.d))
         graph_cfg = GraphConfig(
             "upload",
             resolution_m=resolution_m,
             min_edge_len_m=resolution_m,
             min_corridor_support=0.0,
         )
-        graph, _heal, _, _, _ = construct_graph(binary, graph_cfg)
+        graph, _heal, _, _, _ = construct_graph(binary, graph_cfg, transform=transform)
 
         if graph.number_of_nodes() < 2 or graph.number_of_edges() < 1:
             raise NoRoadsFoundError(
@@ -166,6 +183,16 @@ def analyze_mask(
             )
         ri = float(max(0.0, min(1.0, worst["resilience_index"] if worst else 1.0)))
 
+        georeferenced = metric_crs is not None
+        if georeferenced:
+            from src.pipeline.p2_graph.skeleton_graph import reproject_graph_to_wgs84
+
+            # Lengths stay the metric routing weights; only display positions move.
+            reproject_graph_to_wgs84(graph, metric_crs)
+            positions = {node: (data["x"], data["y"]) for node, data in graph.nodes(data=True)}
+            criticality["x"] = [positions[int(node)][0] for node in criticality["node_id"]]
+            criticality["y"] = [positions[int(node)][1] for node in criticality["node_id"]]
+
         return AnalysisResult(
             graph=graph,
             criticality=criticality,
@@ -186,6 +213,9 @@ def analyze_mask(
                 "efficiency_method": efficiency_policy["method"],
                 "efficiency_k": efficiency_policy["k"],
                 "efficiency_seed": efficiency_policy["seed"],
+                "georeferenced": georeferenced,
+                "coordinate_system": "EPSG:4326" if georeferenced else "image-space metres",
+                "source_crs": georef["crs"] if georef else None,
             },
         )
     finally:

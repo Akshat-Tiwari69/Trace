@@ -58,6 +58,12 @@ export function initialAoi(search: string): string | null {
   return city && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(city) ? city : null;
 }
 
+// ?analysis=<job id> opens a georeferenced upload in the studio (#177).
+export function initialAnalysis(search: string): string | null {
+  const id = new URLSearchParams(search).get("analysis");
+  return id && /^[0-9a-f]{32}$/.test(id) ? id : null;
+}
+
 export function formatMetric(value: number | null | undefined, format: MetricFormat = {}): string {
   if (value == null || !Number.isFinite(value)) return "Not available";
   const { digits = 2, prefix = "", suffix = "" } = format;

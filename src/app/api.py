@@ -29,8 +29,9 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
-from src.app import job_queue, modal_client, usage
+from src.app import geotiff, job_queue, modal_client, usage
 from src.app.service import (
+    analysis_atlas,
     atlas_registry,
     analysis_graph_geojson,
     analysis_payload,
@@ -50,6 +51,7 @@ JOB_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 IMAGE_FORMATS = {
     "image/png": ("PNG", {".png"}),
     "image/jpeg": ("JPEG", {".jpg", ".jpeg"}),
+    "image/tiff": ("TIFF", {".tif", ".tiff"}),
 }
 log = logging.getLogger("trace.api")
 ROOT = Path(__file__).resolve().parents[2]
@@ -229,12 +231,15 @@ def _app_release() -> dict:
     return {"commit": commit or None, "tag": None, "deployed_utc": None}
 
 
-def _validate_image(upload: UploadFile) -> tuple[bytes, tuple[int, int]]:
+def _validate_image(
+    upload: UploadFile,
+) -> tuple[bytes, tuple[int, int], geotiff.Georef | None]:
+    """Return the bytes to segment, the pixel size, and a GeoTIFF's georeference."""
     content_type = (upload.content_type or "").lower()
     expected = IMAGE_FORMATS.get(content_type)
     suffix = Path(upload.filename or "").suffix.lower()
     if expected is None or suffix not in expected[1]:
-        raise HTTPException(status_code=422, detail="Upload a PNG or JPEG image")
+        raise HTTPException(status_code=422, detail="Upload a PNG, JPEG or GeoTIFF image")
 
     content = upload.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
@@ -255,12 +260,20 @@ def _validate_image(upload: UploadFile) -> tuple[bytes, tuple[int, int]]:
                     status_code=422,
                     detail="Image exceeds the 4096×4096 pixel limit",
                 )
+            if image.format == "TIFF":
+                # Pixel limits are checked above, before any pixel is decoded.
+                georef = geotiff.read_georef(image, width, height)
+                return geotiff.to_png(image), (width, height), georef
             image.verify()
     except HTTPException:
         raise
+    except geotiff.GeoTiffError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail="Upload a valid PNG or JPEG image") from exc
-    return content, (width, height)
+        raise HTTPException(
+            status_code=422, detail="Upload a valid PNG, JPEG or GeoTIFF image"
+        ) from exc
+    return content, (width, height), None
 
 
 def _decode_mask(mask_png: bytes, expected_size: tuple[int, int]) -> np.ndarray:
@@ -515,7 +528,7 @@ def create_app(
                 detail="Upload rate limit exceeded",
                 headers={"Retry-After": "60"},
             )
-        source, size = _validate_image(image)
+        source, size, georef = _validate_image(image)
         if not modal_client.MODAL_SEG_URL or not os.environ.get("MODAL_SEG_KEY"):
             raise HTTPException(status_code=503, detail="Image analysis is not configured")
         job_queue.cleanup()
@@ -582,7 +595,11 @@ def create_app(
                     status_code=502,
                     detail="Segmentation service returned invalid metadata",
                 )
-        job_id = job_queue.submit(mask, resolution_m=resolution_m)
+        job_id = job_queue.submit(
+            mask,
+            resolution_m=resolution_m,
+            georef=georef.as_json() if georef else None,
+        )
         position = job_queue.position(job_id)
         base = f"/api/v1/analyses/{job_id}"
         payload = {
@@ -593,6 +610,7 @@ def create_app(
             "status_url": base,
             "result_url": f"{base}/result",
             "threshold": threshold,
+            "georeferenced": georef is not None,
         }
         return JSONResponse(
             payload,
@@ -622,6 +640,24 @@ def create_app(
             return simulate_analysis(_finished_result(job_id), body.removed_node_ids)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/v1/analyses/{job_id}/atlas")
+    def get_analysis_atlas(job_id: str) -> dict:
+        model = release["model"]
+        try:
+            return analysis_atlas(
+                _finished_result(job_id),
+                job_id,
+                {
+                    "release": model.get("release"),
+                    "checkpoint": None,
+                    "sha256": model.get("sha256"),
+                },
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=404, detail="This analysis has no map position"
+            ) from exc
 
     @app.get("/api/v1/analyses/{job_id}/graph")
     def get_analysis_graph(job_id: str) -> Response:

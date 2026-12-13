@@ -133,8 +133,10 @@ def _save_mask(path: Path, mask: np.ndarray) -> None:
         np.save(f, mask)
 
 
-def submit(mask01: np.ndarray, resolution_m: float) -> str:
-    """Queue a mask for analysis; returns a job_id to poll via status()/result()."""
+def submit(mask01: np.ndarray, resolution_m: float, georef: dict | None = None) -> str:
+    """Queue a mask for analysis; returns a job_id to poll via status()/result().
+
+    ``georef`` (``{"crs", "transform"}``) comes with GeoTIFF uploads (#177)."""
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     job_id = uuid.uuid4().hex
     atomic_write(_mask_path(job_id), lambda tmp: _save_mask(tmp, np.asarray(mask01)))
@@ -149,6 +151,7 @@ def submit(mask01: np.ndarray, resolution_m: float) -> str:
             "finished_utc": None,
             "error": None,
             "resolution_m": float(resolution_m),
+            "georef": georef,
         },
     )
     return job_id
@@ -283,7 +286,9 @@ def _process_one() -> bool:
     try:
         with open(_mask_path(job_id), "rb") as f:
             mask = np.load(f, allow_pickle=False)
-        analysis_result = analyze_mask(mask, resolution_m=state["resolution_m"])
+        analysis_result = analyze_mask(
+            mask, resolution_m=state["resolution_m"], georef=state.get("georef")
+        )
     except Exception as exc:  # noqa: BLE001 — any failure (incl. AnalysisBusyError,
         # which shouldn't occur since this worker is the only app-path caller
         # of analyze_mask, but is recorded rather than killing the worker loop

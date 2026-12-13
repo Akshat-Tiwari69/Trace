@@ -24,6 +24,8 @@ const summary = {
   evidence: {},
 };
 
+const GEO_JOB = "b".repeat(32);
+
 async function mockApi(page: Page) {
   let statusCalls = 0;
   await page.route("https://tiles.openfreemap.org/styles/positron", (route) => route.fulfill({
@@ -58,6 +60,14 @@ async function mockApi(page: Page) {
     } });
     if (pathname === `/api/v1/analyses/${"a".repeat(32)}/simulations`) return route.fulfill({ json: {
       removed_node_ids: [7], resilience_index: .66, efficiency_loss: .34, largest_cc_fraction: .7, active_largest_cc_fraction: .7,
+    } });
+    if (pathname === `/api/v1/analyses/${GEO_JOB}/atlas`) return route.fulfill({ json: {
+      ...summary, aoi: `analysis-${GEO_JOB}`, label: "Your uploaded GeoTIFF", source: "imagery", region: null,
+      model: { release: "a4-roadseg-v4", checkpoint: null, sha256: "x" }, note: "Deleted 24 hours after upload.",
+      resilience_curve: [], graph_url: "/api/v1/aois/pune_shivajinagar_osm/graph",
+    } });
+    if (pathname === `/api/v1/analyses/${GEO_JOB}/simulations`) return route.fulfill({ json: {
+      removed_node_ids: [278], resilience_index: .7, efficiency_loss: .3, largest_cc_fraction: .7, active_largest_cc_fraction: .7,
     } });
     if (pathname.endsWith("/graph")) return route.fulfill({ json: { type: "FeatureCollection", features: [] } });
     return route.abort();
@@ -159,4 +169,14 @@ test("on a phone the scenario controls come before the map", async ({ page }) =>
   await expect(page.getByRole("link", { name: "Method" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Analyze imagery/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a georeferenced upload opens in the studio and can be stress-tested", async ({ page }) => {
+  await page.goto(`/?analysis=${GEO_JOB}&mode=stress&junction=278`);
+  await expect(page.getByRole("heading", { name: "Your uploaded GeoTIFF" })).toBeVisible();
+  await expect(page.getByText("Uploaded networks have no precomputed failure curve")).toBeVisible();
+  await page.getByRole("button", { name: "Add selected failure" }).click();
+  await page.getByRole("button", { name: "Run stress test" }).click();
+  await expect(page.getByText("30.0% efficiency lost")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("analysis")).toBe(GEO_JOB);
 });

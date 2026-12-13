@@ -74,6 +74,7 @@ export default function MethodologyPage() {
         <ul>
           <li>City atlases are built from OpenStreetMap data, © OpenStreetMap contributors, available under the Open Database License. The basemap is served by OpenFreeMap.</li>
           <li>Training imagery came from DeepGlobe, SpaceNet and commercial provider tiles. Provider imagery is never redistributed.</li>
+          <li>Uploads may be PNG, JPEG or GeoTIFF. A GeoTIFF must be north-up with an EPSG-coded coordinate system, either metric (such as UTM) or latitude/longitude, in 8-bit RGB or grey or 16-bit grey. It is measured in metres and opens on the map; a PNG or JPEG stays in image space at the scale you give.</li>
           <li>An uploaded image is sent to a private GPU endpoint and is not stored. Its road mask is deleted once the analysis finishes, and the results are deleted 24 hours after upload.</li>
         </ul>
       </section>

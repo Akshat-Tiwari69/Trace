@@ -43,12 +43,12 @@ Success: a reviewer can inspect the exact graph and rankings behind the visible 
 
 ## Journey 5 — analyze personal imagery
 
-1. The visitor opens **Analyze imagery** and selects a PNG or JPEG.
+1. The visitor opens **Analyze imagery** and selects a PNG, JPEG or GeoTIFF.
 2. The client immediately rejects unsupported type, more than 11 MiB, or more than 4096 px per side.
 3. The visitor supplies an estimated metres-per-pixel scale and explicitly confirms authenticated external GPU processing.
 4. The UI narrates queued, running, complete, or failed state while polling a capability URL.
 5. On completion it shows graph size, critical/articulation counts, worst-junction resilience, and the extracted network over the uploaded image.
-6. GeoJSON and JSON results can be downloaded; coordinates remain in honest image space.
+6. GeoJSON and JSON results can be downloaded. A PNG or JPEG stays in honest image space. A GeoTIFF uses its own pixel size, is measured in metres in a local UTM zone, and offers **Open in the studio** (`/?analysis=<job id>`), where it can be stressed like a city atlas until it is deleted 24 hours after upload.
 
 Success: the upload reaches the maintained P1→P2→P3 path once, survives a normal app restart through the filesystem queue, never exposes the Modal secret, and never invents a georeference.
 

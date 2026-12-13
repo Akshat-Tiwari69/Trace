@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clampResilience, criticalityCsv, formatCoordinates, formatMetric, groupAtlases, initialAoi, junctionsWithin, parseNodeIds, scenarioGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
+import { clampResilience, criticalityCsv, formatCoordinates, formatMetric, groupAtlases, initialAnalysis, initialAoi, junctionsWithin, parseNodeIds, scenarioGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
 
 describe("workspace model helpers", () => {
   it("never turns an empty or malformed URL list into junction 0", () => {
@@ -83,6 +83,12 @@ describe("atlas helpers", () => {
     expect(junctionsWithin(nodes, centre, 100)).toEqual([2, 5]);
     expect(junctionsWithin(nodes, centre, 150)).toEqual([2, 5, 9]);
     expect(junctionsWithin(nodes, centre, 400)).toEqual([2, 4, 5, 9]);
+  });
+
+  it("opens a georeferenced upload only for a real job id", () => {
+    expect(initialAnalysis(`?analysis=${"c".repeat(32)}&mode=stress`)).toBe("c".repeat(32));
+    expect(initialAnalysis("?analysis=../result")).toBeNull();
+    expect(initialAnalysis("?city=delhi_cp_osm")).toBeNull();
   });
 
   it("formats the area centre", () => {

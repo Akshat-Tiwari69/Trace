@@ -214,7 +214,7 @@ def test_upload_validates_then_queues_modal_mask(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(api.job_queue, "pending_count", lambda: 0)
     monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
 
-    def submit(value: np.ndarray, resolution_m: float) -> str:
+    def submit(value: np.ndarray, resolution_m: float, georef: dict | None = None) -> str:
         queued.update(mask=value, resolution_m=resolution_m)
         return JOB_ID
 
@@ -237,6 +237,7 @@ def test_upload_validates_then_queues_modal_mask(monkeypatch: pytest.MonkeyPatch
         "status_url": f"/api/v1/analyses/{JOB_ID}",
         "result_url": f"/api/v1/analyses/{JOB_ID}/result",
         "threshold": 0.52,
+        "georeferenced": False,
     }
     assert queued["resolution_m"] == 0.75
     assert isinstance(queued["mask"], np.ndarray)
