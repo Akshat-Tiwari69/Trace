@@ -27,12 +27,8 @@ MODEL_URL = (
 MODEL_SHA256 = "5daf088a4fd0a57041db84e1513df173a16088bf80dd76adc60185cfce0b05f3"
 MODEL_PATH = "/model/road_v4.pt"
 
-# Payload guardrails for the public endpoint. The UI enforces the same original-
-# byte limit; derive the base64 ceiling so transport expansion cannot disagree.
-MAX_SOURCE_BYTES = 11 * 1024 * 1024
-MAX_B64_LEN = 4 * ((MAX_SOURCE_BYTES + 2) // 3)
-MAX_REQUEST_BYTES = MAX_B64_LEN + 1024
-MAX_IMAGE_PIXELS = 4096 * 4096  # PIL decompression-bomb ceiling
+# Payload guardrails, auth and the PNG/JPEG allow-list live in segment_guard.py
+# (unit-tested without Modal or a GPU).
 
 
 def _bake_checkpoint() -> None:
@@ -65,15 +61,11 @@ def _bake_checkpoint() -> None:
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install(
-        "torch==2.4.1",
-        "torchvision==0.19.1",
-        "segmentation-models-pytorch==0.3.4",
-        "numpy==1.26.4",
-        "pillow==10.4.0",
-        "fastapi[standard]==0.115.14",
-    )
+    # One pin list shared with CI checks (tests/test_requirements.py keeps the
+    # Pillow/numpy/fastapi/torch pins equal to the app and training pins).
+    .pip_install_from_requirements("deploy/requirements-modal.txt")
     .add_local_file("src/pipeline/p1_segment/model.py", "/root/model.py", copy=True)
+    .add_local_file("deploy/segment_guard.py", "/root/segment_guard.py", copy=True)
     .run_function(_bake_checkpoint)
 )
 
@@ -97,17 +89,14 @@ class Segmenter:
     def load(self) -> None:
         import sys
 
-        import PIL.Image
-
-        # Decompression-bomb ceiling for untrusted uploads (PIL raises
-        # DecompressionBombError beyond 2x this).
-        PIL.Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
-
         sys.path.insert(0, "/root")
         import model as M  # vendored standalone module
+        import segment_guard
 
+        # Safe (weights_only) load; the release checkpoints need no pickle.
         net, meta = M.load_checkpoint(MODEL_PATH, map_location="cuda")
         self.M = M
+        self.guard = segment_guard
         self.net = net.to("cuda").eval()
         self.threshold = float(meta.get("threshold", 0.5))
         self.tile = int(meta.get("image_size", 512))
@@ -118,14 +107,7 @@ class Segmenter:
         import numpy as np
         from PIL import Image
 
-        try:
-            img = Image.open(io.BytesIO(image_bytes))
-            img.load()  # force full decode here so bombs/corruption fail here
-            img = img.convert("RGB")
-        except Exception as exc:
-            # UnidentifiedImageError, DecompressionBombError, truncated files…
-            # normalized to ValueError so the endpoint returns a generic 400.
-            raise ValueError("invalid image") from exc
+        img = self.guard.decode_rgb(image_bytes)  # PNG/JPEG only; GuardError(400)
         arr = np.asarray(img)  # HxWx3 uint8
         prob = self.M.predict_large_prob(
             self.net, arr, tile_size=self.tile, device="cuda"
@@ -135,55 +117,30 @@ class Segmenter:
         Image.fromarray(mask, mode="L").save(out, format="PNG")
         return out.getvalue()
 
-    @modal.fastapi_endpoint(method="POST", docs=True)
+    # docs=False: no interactive docs or OpenAPI schema on the public URL.
+    @modal.fastapi_endpoint(method="POST", docs=False)
     async def segment(self, request: Request):
         """POST {"image_b64"} with X-API-Key -> mask response.
 
-        Real HTTP errors: 401 bad key, 400 missing/invalid image, 413 oversized.
+        Real HTTP errors: 401 bad key, 400 missing/invalid image (or not
+        PNG/JPEG), 413 oversized. Messages are generic on purpose.
         """
         import base64
-        import binascii
-        import hmac
-        import json
         import os
 
         from fastapi import HTTPException
 
-        # Auth FIRST (constant-time), before any decode/parse work on the body.
-        expected_key = os.environ.get("ROADSEG_KEY", "")
-        if not expected_key:
-            raise HTTPException(status_code=503, detail="endpoint auth is not configured")
-        if not hmac.compare_digest(request.headers.get("x-api-key", ""), expected_key):
-            raise HTTPException(status_code=401, detail="unauthorized")
-
-        body = bytearray()
-        async for chunk in request.stream():
-            if len(body) + len(chunk) > MAX_REQUEST_BYTES:
-                raise HTTPException(status_code=413, detail="request too large")
-            body.extend(chunk)
+        guard = self.guard
         try:
-            item = json.loads(body)
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise HTTPException(status_code=400, detail="invalid JSON") from exc
-        if not isinstance(item, dict):
-            raise HTTPException(status_code=400, detail="invalid JSON object")
-
-        img_b64 = item.get("image_b64")
-        if not img_b64 or not isinstance(img_b64, str):
-            raise HTTPException(status_code=400, detail="missing image_b64")
-        if len(img_b64) > MAX_B64_LEN:
-            raise HTTPException(status_code=413, detail="image too large")
-        try:
-            image_bytes = base64.b64decode(img_b64, validate=True)
-        except (binascii.Error, ValueError):
-            raise HTTPException(status_code=400, detail="invalid image")
-        if len(image_bytes) > MAX_SOURCE_BYTES:
-            raise HTTPException(status_code=413, detail="image too large")
-        try:
-            png = self._infer_png(image_bytes)
-        except ValueError:
-            # Generic message on purpose — never a traceback body.
-            raise HTTPException(status_code=400, detail="invalid image")
+            # Auth FIRST (constant-time), before any decode/parse work on the body.
+            guard.check_key(request.headers.get("x-api-key"), os.environ.get("ROADSEG_KEY"))
+            body = bytearray()
+            async for chunk in request.stream():
+                guard.check_body_size(len(body), len(chunk))
+                body.extend(chunk)
+            png = self._infer_png(guard.parse_image_bytes(bytes(body)))
+        except guard.GuardError as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from None
         return {
             "mask_png_b64": base64.b64encode(png).decode(),
             "threshold": self.threshold,

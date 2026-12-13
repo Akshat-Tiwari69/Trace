@@ -91,6 +91,12 @@ class FineTuneConfig:
     selection_thresholds: tuple[float, ...] = (0.35, 0.40, 0.45, 0.50, 0.55, 0.60, 0.65)
 
 
+
+def _cuda_available() -> bool:
+    """CUDA check that finetune's RNG bookkeeping reads (a seam for tests: patching
+    torch.cuda.is_available itself also fools the optimizer into CUDA calls)."""
+    return torch.cuda.is_available()
+
 def gather_pairs(cfg: FineTuneConfig) -> tuple[list, list, list]:
     """Build train/validation sets, keeping sibling SpaceNet tiles together."""
     rng = random.Random(cfg.seed)
@@ -283,7 +289,7 @@ def finetune(cfg: FineTuneConfig) -> dict:
     random.seed(cfg.seed)
     np.random.seed(cfg.seed)
     torch.manual_seed(cfg.seed)
-    if torch.cuda.is_available():
+    if _cuda_available():
         torch.cuda.manual_seed_all(cfg.seed)
     init_from = cfg.resume if cfg.resume else cfg.init_checkpoint
     model, meta = load_checkpoint(init_from, map_location=cfg.device)
@@ -368,7 +374,7 @@ def finetune(cfg: FineTuneConfig) -> dict:
                 int(np_state["has_gauss"]),
                 float(np_state["cached_gaussian"]),
             ))
-        if torch.cuda.is_available() and resume_state.get("cuda_rng_states") is not None:
+        if _cuda_available() and resume_state.get("cuda_rng_states") is not None:
             # map_location="cuda" moved these to the GPU; set_rng_state_all needs CPU ByteTensors.
             torch.cuda.set_rng_state_all([s.cpu() for s in resume_state["cuda_rng_states"]])
         start_epoch = resume_state["epoch"] + 1
@@ -447,7 +453,7 @@ def finetune(cfg: FineTuneConfig) -> dict:
                 "has_gauss": int(np.random.get_state()[3]),
                 "cached_gaussian": float(np.random.get_state()[4]),
             },
-            "cuda_rng_states": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+            "cuda_rng_states": torch.cuda.get_rng_state_all() if _cuda_available() else None,
             "scheduler": scheduler.state_dict() if scheduler is not None else None,
         })
 

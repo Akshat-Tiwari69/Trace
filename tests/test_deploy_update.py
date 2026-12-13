@@ -99,7 +99,9 @@ def test_runtime_units_bind_fastapi_to_loopback_and_caddy():
 def test_modal_endpoint_bounds_request_before_json_decode():
     source = (Path(__file__).parents[1] / "deploy" / "modal_app.py").read_text()
     assert "async for chunk in request.stream()" in source
-    assert source.index("request.stream()") < source.index("json.loads(body)")
+    assert source.index("guard.check_key(") < source.index("request.stream()")
+    assert source.index("request.stream()") < source.index("guard.parse_image_bytes(")
+    assert "docs=False" in source and "docs=True" not in source
 
 
 # --- Full transaction with fake git/npm/curl/systemctl (#164) -----------------

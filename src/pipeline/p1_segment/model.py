@@ -107,25 +107,30 @@ def save_checkpoint(
 
 
 def load_checkpoint_blob(path: str | Path, map_location: str = "cpu",
-                         allow_pickle: bool = True) -> dict[str, Any]:
+                         allow_pickle: bool = False) -> dict[str, Any]:
     """Read a checkpoint dict, preferring torch's safe ``weights_only=True`` path.
 
     Checkpoints written by :func:`save_checkpoint` hold only tensors and
     JSON-safe primitives (``str``/``int``/``float``/``bool``/``list``/``dict``),
     so they load under the restricted unpickler with no loss of function.
     Older/hand-rolled checkpoints (e.g. pre-A19 files with raw optimizer/
-    scheduler objects at the top level) can't be safely unpickled that way;
-    those fall back to a full pickle load with a one-time warning, since
-    re-serialising the already-deployed checkpoint is out of scope here.
+    scheduler objects at the top level) can't be safely unpickled that way.
+    By default they are **refused** (``ValueError``): a full pickle load can run
+    arbitrary code, so pointing a CLI at a downloaded file must never do it
+    (#167). Pass ``allow_pickle=True`` only for an old local file you trust, then
+    re-save it with :func:`save_checkpoint` so it loads safely from then on.
+    Every released model (``a4-roadseg-v1`` … ``v4``) loads on the safe path.
     ``map_location`` (default "cpu") keeps GPU-trained checkpoints CPU-safe.
-    ``allow_pickle=False`` refuses that fallback: use it for checkpoints from a
-    source you do not control (a full pickle load can run arbitrary code).
     """
     try:
         return torch.load(path, map_location=map_location, weights_only=True)
     except pickle.UnpicklingError:
         if not allow_pickle:
-            raise ValueError(f"{path}: needs an unrestricted pickle load; refused (untrusted source)") from None
+            raise ValueError(
+                f"{path}: needs an unrestricted pickle load, which can run arbitrary "
+                "code; refused. If this is your own legacy checkpoint, load it once "
+                "with allow_pickle=True and re-save it with save_checkpoint()."
+            ) from None
         warnings.warn(
             f"{path}: legacy pickled checkpoint (weights_only=True load failed) — "
             "falling back to a full pickle load. Re-save with save_checkpoint() to "
@@ -149,7 +154,7 @@ def load_checkpoint(
     path: str | Path,
     encoder: str | None = None,
     map_location: str = "cpu",
-    allow_pickle: bool = True,
+    allow_pickle: bool = False,
 ) -> tuple[torch.nn.Module, dict[str, Any]]:
     """Rebuild the model (random encoder, no download) and load saved weights.
 

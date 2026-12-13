@@ -1,0 +1,8 @@
+# Modal GPU serving image (deploy/modal_app.py). Shared pins must equal the app
+# and training pins; tests/test_requirements.py enforces it.
+torch==2.13.0
+torchvision==0.28.0
+segmentation-models-pytorch==0.3.4
+numpy==1.26.4
+Pillow==13.0.0
+fastapi[standard]==0.139.0

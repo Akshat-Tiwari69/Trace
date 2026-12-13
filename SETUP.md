@@ -63,7 +63,7 @@ The committed Panaji sample works without a checkpoint, GPU, Modal URL or secret
 Install the intended CPU Torch wheels **before** root requirements so `segmentation-models-pytorch` does not resolve an unintended default Torch build:
 
 ```bash
-python -m pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install torch==2.13.0 torchvision==0.28.0 --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -r requirements.txt
 python -m pip check
 ```
