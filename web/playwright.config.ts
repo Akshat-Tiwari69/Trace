@@ -14,7 +14,13 @@ export default defineConfig({
     screenshot: "only-on-failure",
     video: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  // MapLibre/WebGL must work on Safari (iPhone and iPad) and Firefox too (#182).
+  projects: [
+    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+    { name: "webkit", use: { ...devices["Desktop Safari"] } },
+    { name: "mobile-safari", use: { ...devices["iPhone 13"] } },
+  ],
   webServer: {
     command: "node ./node_modules/next/dist/bin/next dev --hostname 127.0.0.1",
     url: "http://127.0.0.1:3000",

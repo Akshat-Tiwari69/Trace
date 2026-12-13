@@ -7,3 +7,4 @@ playwright-report/
 test-results/
 *.tsbuildinfo
 public/maplibre/
+test-results-fullstack/

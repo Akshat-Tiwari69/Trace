@@ -13,9 +13,9 @@ const graph = {
   ],
 };
 const summary = {
-  aoi: "panaji_demo", label: "Panaji, Goa", coordinate_system: "EPSG:4326",
+  aoi: "pune_shivajinagar_osm", label: "Shivajinagar, Pune", coordinate_system: "EPSG:4326",
   bounds: [73.82, 15.48, 73.84, 15.51], node_count: 364, edge_count: 535,
-  critical_count: 2, baseline_efficiency: .001, graph_url: "/api/v1/aois/panaji_demo/graph",
+  critical_count: 2, baseline_efficiency: .001, graph_url: "/api/v1/aois/pune_shivajinagar_osm/graph",
   critical_nodes: nodes,
   resilience_curve: [
     { n_removed: 0, targeted_resilience_index: 1, random_resilience_index: 1 },
@@ -32,13 +32,13 @@ async function mockApi(page: Page) {
   await page.route("**/api/v1/**", async (route) => {
     const { pathname } = new URL(route.request().url());
     if (pathname === "/api/v1/aois") return route.fulfill({ json: { aois: [
-      { aoi: "panaji_demo", area: "panaji_demo", label: "Panaji, Goa", region: "IN-GA", source: "osm", model: null, seen_in_training: null, node_count: 364, edge_count: 535, critical_count: 2, worst_single_loss: .2 },
+      { aoi: "pune_shivajinagar_osm", area: "pune_shivajinagar", label: "Shivajinagar, Pune", region: "IN-MH", source: "osm", model: null, seen_in_training: null, node_count: 364, edge_count: 535, critical_count: 2, worst_single_loss: .2 },
       { aoi: "delhi_cp_imagery", area: "delhi_cp", label: "Connaught Place, Delhi", region: "IN-DL", source: "imagery", model: { release: "a4-roadseg-v4", checkpoint: "road_v4.pt", sha256: "x" }, seen_in_training: false, node_count: 414, edge_count: 500, critical_count: 41, worst_single_loss: .138 },
     ] } });
-    if (pathname === "/api/v1/aois/panaji_demo") return route.fulfill({ json: summary });
-    if (pathname === "/api/v1/aois/panaji_demo/graph") return route.fulfill({ json: graph });
+    if (pathname === "/api/v1/aois/pune_shivajinagar_osm") return route.fulfill({ json: summary });
+    if (pathname === "/api/v1/aois/pune_shivajinagar_osm/graph") return route.fulfill({ json: graph });
     if (pathname === "/api/v1/simulations") return route.fulfill({ json: {
-      aoi: "panaji_demo", removed_node_ids: [278], resilience_index: .8, efficiency_loss: .2,
+      aoi: "pune_shivajinagar_osm", removed_node_ids: [278], resilience_index: .8, efficiency_loss: .2,
       largest_cc_fraction: .76, active_largest_cc_fraction: .76,
       representative_route: { origin: 10, destination: 11, baseline_length_m: 100, rerouted_length_m: 145, travel_time_delta_pct: 45, disconnected: false },
     } });
@@ -66,8 +66,8 @@ async function mockApi(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await mockApi(page);
-  await page.goto("/?city=panaji_demo");
-  await expect(page.getByRole("heading", { name: "Panaji, Goa" })).toBeVisible();
+  await page.goto("/?city=pune_shivajinagar_osm");
+  await expect(page.getByRole("heading", { name: "Shivajinagar, Pune" })).toBeVisible();
 });
 
 test("the landing page lists cities by source and opens one", async ({ page }) => {
@@ -76,8 +76,8 @@ test("the landing page lists cities by source and opens one", async ({ page }) =
   await expect(page.getByText("Extracted from imagery · a4-roadseg-v4")).toBeVisible();
   await expect(page.getByText("Area unseen by the model")).toBeVisible();
   await page.getByRole("link", { name: /OpenStreetMap roads/ }).click();
-  await expect(page).toHaveURL(/city=panaji_demo/);
-  await expect(page.getByRole("heading", { name: "Panaji, Goa" })).toBeVisible();
+  await expect(page).toHaveURL(/city=pune_shivajinagar_osm/);
+  await expect(page.getByRole("heading", { name: "Shivajinagar, Pune" })).toBeVisible();
 });
 
 test("keyboard modes, failure simulation, export and accessibility", async ({ page }) => {
@@ -111,7 +111,7 @@ test("upload dialog supports Escape and completes the queued workflow", async ({
   });
   await page.getByLabel(/I confirm I may process/).check();
   await page.getByRole("button", { name: "Extract road network" }).click();
-  await expect(page.getByText("Worst-junction resilience")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("Worst single failure · RI")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("0.812")).toBeVisible();
 
   await page.getByRole("button", { name: "J-7" }).click();
@@ -137,7 +137,7 @@ test("map canvas fills its frame", async ({ page }) => {
 });
 
 test("a shared scenario URL shows its metrics without pressing Run", async ({ page }) => {
-  await page.goto("/?city=panaji_demo&mode=stress&junction=278&failed=278");
+  await page.goto("/?city=pune_shivajinagar_osm&mode=stress&junction=278&failed=278");
   await expect(page.getByText("20.0% efficiency lost")).toBeVisible();
 });
 
@@ -150,7 +150,7 @@ test("the network still draws when the basemap style fails", async ({ page }) =>
 
 test("on a phone the scenario controls come before the map", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto("/?city=panaji_demo&mode=stress");
+  await page.goto("/?city=pune_shivajinagar_osm&mode=stress");
   const run = await page.getByRole("button", { name: "Run stress test" }).boundingBox();
   const map = await page.locator(".map-stage").boundingBox();
   expect(run!.y + run!.height).toBeLessThan(map!.y);

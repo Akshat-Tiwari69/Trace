@@ -110,12 +110,28 @@ class _RateLimiter:
             return True
 
 
-def _security_headers() -> dict[str, str]:
+def _script_sources(static_dir: Path | None) -> str:
+    """``script-src`` for the CSP: 'self' plus the SHA-256 of every inline
+    script in the static export (web/scripts/csp-hashes.mjs writes them at build
+    time), so 'unsafe-inline' is never needed (#184). An export built before the
+    hash file existed keeps the old policy rather than breaking the site."""
+    if static_dir is None:
+        return "'self'"
+    try:
+        hashes = json.loads((static_dir / "csp-hashes.json").read_text(encoding="utf-8"))
+        allowed = [h for h in hashes["script-src"] if re.fullmatch(r"'sha256-[A-Za-z0-9+/=]+'", h)]
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("csp-hashes.json missing or invalid; falling back to 'unsafe-inline'")
+        return "'self' 'unsafe-inline'"
+    return " ".join(["'self'", *allowed])
+
+
+def _security_headers(script_src: str = "'self'") -> dict[str, str]:
     return {
         "Content-Security-Policy": (
             "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; "
-            "object-src 'none'; script-src 'self' 'unsafe-inline'; "
-            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; "
+            f"object-src 'none'; script-src {script_src}; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             "font-src 'self'; worker-src 'self' blob:; "
             "connect-src 'self' https://tiles.openfreemap.org https://*.openfreemap.org"
         ),
@@ -352,6 +368,19 @@ def create_app(
             allow_headers=["content-type", "if-none-match"],
         )
 
+    static_dir = Path(web_out or os.getenv("TRACE_WEB_OUT", "web/out"))
+    serve_static = (static_dir / "index.html").is_file()
+    # web/out is a symlink that deploys switch to a new export after the restart
+    # (deploy/update.sh), so re-read the hashes whenever it points elsewhere.
+    csp_cache: dict[str, dict[str, str]] = {}
+
+    def security_headers() -> dict[str, str]:
+        key = os.path.realpath(static_dir) if serve_static else ""
+        if key not in csp_cache:
+            csp_cache.clear()
+            csp_cache[key] = _security_headers(_script_sources(static_dir if serve_static else None))
+        return csp_cache[key]
+
     limiter = _RateLimiter()
     upload_limiter = _RateLimiter(limit=6, window_seconds=60)
     simulation_limiter = _RateLimiter(limit=12, window_seconds=60)
@@ -362,10 +391,10 @@ def create_app(
             return JSONResponse(
                 {"detail": "Too many requests"},
                 status_code=429,
-                headers={"Retry-After": "60", **_security_headers()},
+                headers={"Retry-After": "60", **security_headers()},
             )
         response = await call_next(request)
-        response.headers.update(_security_headers())
+        response.headers.update(security_headers())
         if request.url.path.startswith("/api/v1/analyses"):
             response.headers["Cache-Control"] = "no-store"
         elif request.url.path.startswith("/_next/static/"):
@@ -601,8 +630,7 @@ def create_app(
             },
         )
 
-    static_dir = Path(web_out or os.getenv("TRACE_WEB_OUT", "web/out"))
-    if (static_dir / "index.html").is_file():
+    if serve_static:
         # The map's module worker is .mjs, which some platform registries don't know.
         mimetypes.add_type("text/javascript", ".mjs")
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="web")

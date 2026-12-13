@@ -3,7 +3,7 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 
 import { useEffect, useRef, useState } from "react";
-import * as maplibregl from "maplibre-gl";
+import type * as MapLibre from "maplibre-gl";
 import type { FilterSpecification, GeoJSONSource, StyleSpecification } from "maplibre-gl";
 
 import type { GeoJsonCollection } from "@/lib/api";
@@ -26,7 +26,21 @@ type Props = {
 const EDGE_FILTER: FilterSpecification = ["==", ["get", "feature_type"], "edge"];
 const BASEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 // Copied into public/ by scripts/copy-maplibre-worker.mjs (prebuild/predev).
-const WORKER_URL = `/maplibre/${maplibregl.getVersion()}/maplibre-gl-worker.mjs`;
+// Loading maplibre from there at runtime, instead of bundling it, lets the map
+// and its worker share one cached maplibre-gl-shared.mjs (#185: ~150 KiB less JS).
+const MAPLIBRE_BASE = `/maplibre/${process.env.NEXT_PUBLIC_MAPLIBRE_VERSION}`;
+const WORKER_URL = `${MAPLIBRE_BASE}/maplibre-gl-worker.mjs`;
+
+let maplibrePromise: Promise<typeof MapLibre> | null = null;
+function loadMapLibre(): Promise<typeof MapLibre> {
+  maplibrePromise ??= import(/* webpackIgnore: true */ /* turbopackIgnore: true */ `${MAPLIBRE_BASE}/maplibre-gl.mjs`)
+    .then((module) => {
+      const maplibregl = module as typeof MapLibre;
+      maplibregl.setWorkerUrl(WORKER_URL);
+      return maplibregl;
+    });
+  return maplibrePromise;
+}
 // Used when the basemap style itself cannot load, so the network still draws.
 const FALLBACK_STYLE: StyleSpecification = {
   version: 8,
@@ -80,7 +94,7 @@ export default function NetworkMap({
   label,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
+  const mapRef = useRef<MapLibre.Map | null>(null);
   const selectRef = useRef(onSelectNode);
   const stateRef = useRef({ layers, mode, removedNodes, selectedNode, compareValue });
   const [basemapWarning, setBasemapWarning] = useState(false);
@@ -93,150 +107,156 @@ export default function NetworkMap({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
-    maplibregl.setWorkerUrl(WORKER_URL);
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      bounds: [[bounds[0], bounds[1]], [bounds[2], bounds[3]]],
-      fitBoundsOptions: { padding: 56, duration: 0 },
-      cooperativeGestures: true,
-      fadeDuration: 0,
-      attributionControl: false,
-      maxZoom: 19,
-      minZoom: 11,
-    });
-    mapRef.current = map;
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
-    map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+    let cancelled = false;
+    let created: MapLibre.Map | null = null;
+    void loadMapLibre().then((maplibregl) => {
+      if (cancelled || !containerRef.current) return;
+      const map = new maplibregl.Map({
+        container: containerRef.current,
+        bounds: [[bounds[0], bounds[1]], [bounds[2], bounds[3]]],
+        fitBoundsOptions: { padding: 56, duration: 0 },
+        cooperativeGestures: true,
+        fadeDuration: 0,
+        attributionControl: false,
+        maxZoom: 19,
+        minZoom: 11,
+      });
+      created = map;
+      mapRef.current = map;
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+      map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
+      map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
 
-    let styleLoaded = false;
-    map.on("error", (event) => {
-      const message = String(event.error?.message ?? "");
-      if (!/style|tile|source|sprite|glyph/i.test(message)) return;
-      setBasemapWarning(true);
-      if (!styleLoaded) map.setStyle(FALLBACK_STYLE);
-    });
-    // style.load, not load: load also waits for every basemap tile source, which kept
-    // the network off the map for seconds on slow tiles.
-    map.once("style.load", () => {
-      styleLoaded = true;
-      const canvas = map.getCanvas();
-      canvas.setAttribute("aria-label", `Interactive road resilience map of ${label}`);
-      canvas.setAttribute("role", "region");
-      map.addSource("network", { type: "geojson", data: graph as never });
-      map.addLayer({
-        id: "roads",
-        type: "line",
-        source: "network",
-        filter: EDGE_FILTER,
-        paint: {
-          "line-color": "#173f37",
-          "line-opacity": 0.82,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 11, 1.1, 16, 3.2],
-        },
+      let styleLoaded = false;
+      map.on("error", (event) => {
+        const message = String(event.error?.message ?? "");
+        if (!/style|tile|source|sprite|glyph/i.test(message)) return;
+        setBasemapWarning(true);
+        if (!styleLoaded) map.setStyle(FALLBACK_STYLE);
       });
-      map.addLayer({
-        id: "bridged-roads",
-        type: "line",
-        source: "network",
-        filter: ["all", ["==", ["get", "feature_type"], "edge"], ["==", ["get", "is_bridged"], true]] as FilterSpecification,
-        paint: {
-          "line-color": "#318b74",
-          "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2, 16, 4.5],
-          "line-dasharray": [1.4, 1.2],
-        },
+      // style.load, not load: load also waits for every basemap tile source, which kept
+      // the network off the map for seconds on slow tiles.
+      map.once("style.load", () => {
+        styleLoaded = true;
+        const canvas = map.getCanvas();
+        canvas.setAttribute("aria-label", `Interactive road resilience map of ${label}`);
+        canvas.setAttribute("role", "region");
+        map.addSource("network", { type: "geojson", data: graph as never });
+        map.addLayer({
+          id: "roads",
+          type: "line",
+          source: "network",
+          filter: EDGE_FILTER,
+          paint: {
+            "line-color": "#173f37",
+            "line-opacity": 0.82,
+            "line-width": ["interpolate", ["linear"], ["zoom"], 11, 1.1, 16, 3.2],
+          },
+        });
+        map.addLayer({
+          id: "bridged-roads",
+          type: "line",
+          source: "network",
+          filter: ["all", ["==", ["get", "feature_type"], "edge"], ["==", ["get", "is_bridged"], true]] as FilterSpecification,
+          paint: {
+            "line-color": "#318b74",
+            "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2, 16, 4.5],
+            "line-dasharray": [1.4, 1.2],
+          },
+        });
+        map.addLayer({
+          id: "failed-roads",
+          type: "line",
+          source: "network",
+          filter: failedFilter(stateRef.current.removedNodes),
+          paint: {
+            "line-color": "#f05a3c",
+            "line-opacity": 0.95,
+            "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2.8, 16, 6],
+            "line-dasharray": [0.4, 1.2],
+          },
+        });
+        map.addLayer({
+          id: "node-hit",
+          type: "circle",
+          source: "network",
+          filter: nodeFilter("is_critical", true),
+          paint: { "circle-radius": 12, "circle-opacity": 0 },
+        });
+        map.addLayer({
+          id: "critical-nodes",
+          type: "circle",
+          source: "network",
+          filter: nodeFilter("is_critical", true),
+          paint: {
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 3.2, 16, 7.5],
+            "circle-color": [
+              "interpolate", ["linear"], ["coalesce", ["get", "betweenness"], 0],
+              0, "#71c2a2", 0.16, "#e5b84e", 0.34, "#f05a3c",
+            ],
+            "circle-stroke-color": "#f4f0e6",
+            "circle-stroke-width": 1.4,
+            "circle-opacity": 0.92,
+          },
+        });
+        map.addLayer({
+          id: "spof-nodes",
+          type: "circle",
+          source: "network",
+          filter: nodeFilter("is_articulation", true),
+          paint: {
+            // Lighter than critical markers: in the dense core these rings used to bury the network.
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 3, 16, 8],
+            "circle-color": "rgba(229,184,78,.12)",
+            "circle-stroke-color": "#7d5910",
+            "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 1, 16, 1.6],
+            "circle-stroke-opacity": 0.75,
+          },
+        });
+        map.addLayer({
+          id: "failed-nodes",
+          type: "circle",
+          source: "network",
+          filter: nodeFilter("node_id", -1),
+          paint: {
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 7, 16, 13],
+            "circle-color": "#f05a3c",
+            "circle-stroke-color": "#0b1413",
+            "circle-stroke-width": 2.5,
+          },
+        });
+        map.addLayer({
+          id: "selected-node",
+          type: "circle",
+          source: "network",
+          filter: nodeFilter("node_id", stateRef.current.selectedNode ?? -1),
+          paint: {
+            "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 8, 16, 14],
+            "circle-color": "rgba(11,20,19,.08)",
+            "circle-stroke-color": "#0b1413",
+            "circle-stroke-width": 3,
+          },
+        });
+        map.on("mouseenter", "node-hit", () => { map.getCanvas().style.cursor = "pointer"; });
+        map.on("mouseleave", "node-hit", () => { map.getCanvas().style.cursor = ""; });
+        map.on("click", "node-hit", (event) => {
+          const nodeId = Number(event.features?.[0]?.properties?.node_id);
+          if (Number.isInteger(nodeId)) selectRef.current(nodeId);
+        });
+        const state = stateRef.current;
+        map.setFilter("failed-roads", failedFilter(state.removedNodes));
+        map.setFilter("failed-nodes", ["all", ["==", ["get", "feature_type"], "node"], ["in", ["get", "node_id"], ["literal", state.removedNodes]]] as FilterSpecification);
+        map.setFilter("selected-node", nodeFilter("node_id", state.selectedNode ?? -1));
+        map.setLayoutProperty("critical-nodes", "visibility", state.layers.critical ? "visible" : "none");
+        map.setLayoutProperty("bridged-roads", "visibility", state.layers.bridged ? "visible" : "none");
+        map.setLayoutProperty("spof-nodes", "visibility", state.layers.spof ? "visible" : "none");
+        setReady(true);
       });
-      map.addLayer({
-        id: "failed-roads",
-        type: "line",
-        source: "network",
-        filter: failedFilter(stateRef.current.removedNodes),
-        paint: {
-          "line-color": "#f05a3c",
-          "line-opacity": 0.95,
-          "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2.8, 16, 6],
-          "line-dasharray": [0.4, 1.2],
-        },
-      });
-      map.addLayer({
-        id: "node-hit",
-        type: "circle",
-        source: "network",
-        filter: nodeFilter("is_critical", true),
-        paint: { "circle-radius": 12, "circle-opacity": 0 },
-      });
-      map.addLayer({
-        id: "critical-nodes",
-        type: "circle",
-        source: "network",
-        filter: nodeFilter("is_critical", true),
-        paint: {
-          "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 3.2, 16, 7.5],
-          "circle-color": [
-            "interpolate", ["linear"], ["coalesce", ["get", "betweenness"], 0],
-            0, "#71c2a2", 0.16, "#e5b84e", 0.34, "#f05a3c",
-          ],
-          "circle-stroke-color": "#f4f0e6",
-          "circle-stroke-width": 1.4,
-          "circle-opacity": 0.92,
-        },
-      });
-      map.addLayer({
-        id: "spof-nodes",
-        type: "circle",
-        source: "network",
-        filter: nodeFilter("is_articulation", true),
-        paint: {
-          // Lighter than critical markers: in the dense core these rings used to bury the network.
-          "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 3, 16, 8],
-          "circle-color": "rgba(229,184,78,.12)",
-          "circle-stroke-color": "#7d5910",
-          "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 11, 1, 16, 1.6],
-          "circle-stroke-opacity": 0.75,
-        },
-      });
-      map.addLayer({
-        id: "failed-nodes",
-        type: "circle",
-        source: "network",
-        filter: nodeFilter("node_id", -1),
-        paint: {
-          "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 7, 16, 13],
-          "circle-color": "#f05a3c",
-          "circle-stroke-color": "#0b1413",
-          "circle-stroke-width": 2.5,
-        },
-      });
-      map.addLayer({
-        id: "selected-node",
-        type: "circle",
-        source: "network",
-        filter: nodeFilter("node_id", stateRef.current.selectedNode ?? -1),
-        paint: {
-          "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 8, 16, 14],
-          "circle-color": "rgba(11,20,19,.08)",
-          "circle-stroke-color": "#0b1413",
-          "circle-stroke-width": 3,
-        },
-      });
-      map.on("mouseenter", "node-hit", () => { map.getCanvas().style.cursor = "pointer"; });
-      map.on("mouseleave", "node-hit", () => { map.getCanvas().style.cursor = ""; });
-      map.on("click", "node-hit", (event) => {
-        const nodeId = Number(event.features?.[0]?.properties?.node_id);
-        if (Number.isInteger(nodeId)) selectRef.current(nodeId);
-      });
-      const state = stateRef.current;
-      map.setFilter("failed-roads", failedFilter(state.removedNodes));
-      map.setFilter("failed-nodes", ["all", ["==", ["get", "feature_type"], "node"], ["in", ["get", "node_id"], ["literal", state.removedNodes]]] as FilterSpecification);
-      map.setFilter("selected-node", nodeFilter("node_id", state.selectedNode ?? -1));
-      map.setLayoutProperty("critical-nodes", "visibility", state.layers.critical ? "visible" : "none");
-      map.setLayoutProperty("bridged-roads", "visibility", state.layers.bridged ? "visible" : "none");
-      map.setLayoutProperty("spof-nodes", "visibility", state.layers.spof ? "visible" : "none");
-      setReady(true);
-    });
-    map.setStyle(BASEMAP_STYLE, { transformStyle: nullSafeBasemapStyle });
+      map.setStyle(BASEMAP_STYLE, { transformStyle: nullSafeBasemapStyle });
+    }).catch(() => setBasemapWarning(true));
     return () => {
-      map.remove();
+      cancelled = true;
+      created?.remove();
       mapRef.current = null;
     };
   }, [bounds, graph, label]);

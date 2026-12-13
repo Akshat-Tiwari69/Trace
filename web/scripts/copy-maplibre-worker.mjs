@@ -10,6 +10,7 @@ const root = new URL("../public/maplibre/", import.meta.url);
 const target = new URL(`${version}/`, root);
 rmSync(root, { recursive: true, force: true });
 mkdirSync(target, { recursive: true });
-for (const name of ["maplibre-gl-worker.mjs", "maplibre-gl-shared.mjs"]) {
+// maplibre-gl.mjs is the main-thread entry; network-map.tsx imports it at runtime.
+for (const name of ["maplibre-gl.mjs", "maplibre-gl-worker.mjs", "maplibre-gl-shared.mjs"]) {
   copyFileSync(new URL(`dist/${name}`, source), new URL(name, target));
 }

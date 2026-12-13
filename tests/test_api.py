@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -688,3 +689,53 @@ def test_health_fails_when_the_queue_worker_is_dead(monkeypatch: pytest.MonkeyPa
         response = fresh.get("/healthz")
     assert response.status_code == 503
     assert response.json()["status"] == "degraded"
+
+
+def test_atlas_worst_single_failure_is_the_true_worst_junction(client: TestClient) -> None:
+    # Delhi CP (#163): the top-betweenness junction costs 3.4%, but J-207, a cut
+    # vertex ranked 13th by betweenness, costs 10.7%.
+    row = next(r for r in client.get("/api/v1/aois").json()["aois"] if r["aoi"] == "delhi_cp_osm")
+    assert row["worst_single_node"] == 207
+    assert row["worst_single_loss"] == pytest.approx(0.1066, abs=1e-3)
+    assert row["top_ranked_loss"] == pytest.approx(0.0335, abs=1e-3)
+    simulated = client.post(
+        "/api/v1/simulations", json={"aoi": "delhi_cp_osm", "removed_node_ids": [207]}
+    ).json()
+    assert simulated["efficiency_loss"] == pytest.approx(row["worst_single_loss"], abs=1e-6)
+
+
+def test_csp_allows_only_hashed_inline_scripts(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("<script>boot()</script>", encoding="utf-8")
+    digest = "'sha256-abc+/=='"
+    (tmp_path / "csp-hashes.json").write_text(
+        json.dumps({"script-src": [digest, "'unsafe-inline'"]}), encoding="utf-8"
+    )
+    with TestClient(create_app(web_out=tmp_path, start_worker=False)) as static_client:
+        csp = static_client.get("/").headers["content-security-policy"]
+    assert f"script-src 'self' {digest};" in csp
+    assert "unsafe-inline'; style-src" not in csp  # never for scripts
+    assert "img-src 'self' data: blob:;" in csp
+
+
+def test_csp_follows_the_live_web_release(tmp_path: Path) -> None:
+    releases = {}
+    for name, digest in (("one", "'sha256-one='"), ("two", "'sha256-two='")):
+        release = tmp_path / name
+        release.mkdir()
+        (release / "index.html").write_text("ok", encoding="utf-8")
+        (release / "csp-hashes.json").write_text(json.dumps({"script-src": [digest]}))
+        releases[name] = release
+    live = tmp_path / "out"
+    live.symlink_to(releases["one"], target_is_directory=True)
+    with TestClient(create_app(web_out=live, start_worker=False)) as static_client:
+        assert "'sha256-one='" in static_client.get("/").headers["content-security-policy"]
+        live.unlink()
+        live.symlink_to(releases["two"], target_is_directory=True)
+        assert "'sha256-two='" in static_client.get("/").headers["content-security-policy"]
+
+
+def test_export_without_hashes_keeps_working(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("ok", encoding="utf-8")
+    with TestClient(create_app(web_out=tmp_path, start_worker=False)) as static_client:
+        csp = static_client.get("/").headers["content-security-policy"]
+    assert "script-src 'self' 'unsafe-inline';" in csp
