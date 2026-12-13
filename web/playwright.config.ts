@@ -17,7 +17,11 @@ export default defineConfig({
   // MapLibre/WebGL must work on Safari (iPhone and iPad) and Firefox too (#182).
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"] } },
+    // Headless Firefox on Linux turns WebGL off without a GPU; force its software renderer.
+    {
+      name: "firefox",
+      use: { ...devices["Desktop Firefox"], launchOptions: { firefoxUserPrefs: { "webgl.force-enabled": true } } },
+    },
     { name: "webkit", use: { ...devices["Desktop Safari"] } },
     { name: "mobile-safari", use: { ...devices["iPhone 13"] } },
   ],

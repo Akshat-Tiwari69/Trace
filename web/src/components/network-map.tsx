@@ -99,6 +99,7 @@ export default function NetworkMap({
   const stateRef = useRef({ layers, mode, removedNodes, selectedNode, compareValue });
   const [basemapWarning, setBasemapWarning] = useState(false);
   const [ready, setReady] = useState(false);
+  const [mapFailed, setMapFailed] = useState(false);
 
   useEffect(() => { selectRef.current = onSelectNode; }, [onSelectNode]);
   useEffect(() => {
@@ -111,16 +112,24 @@ export default function NetworkMap({
     let created: MapLibre.Map | null = null;
     void loadMapLibre().then((maplibregl) => {
       if (cancelled || !containerRef.current) return;
-      const map = new maplibregl.Map({
-        container: containerRef.current,
-        bounds: [[bounds[0], bounds[1]], [bounds[2], bounds[3]]],
-        fitBoundsOptions: { padding: 56, duration: 0 },
-        cooperativeGestures: true,
-        fadeDuration: 0,
-        attributionControl: false,
-        maxZoom: 19,
-        minZoom: 11,
-      });
+      let map: MapLibre.Map;
+      try {
+        map = new maplibregl.Map({
+          container: containerRef.current,
+          bounds: [[bounds[0], bounds[1]], [bounds[2], bounds[3]]],
+          fitBoundsOptions: { padding: 56, duration: 0 },
+          cooperativeGestures: true,
+          fadeDuration: 0,
+          attributionControl: false,
+          maxZoom: 19,
+          minZoom: 11,
+        });
+      } catch (error) {
+        // MapLibre needs WebGL 2; without it the map cannot start at all.
+        console.error("Map could not start:", error);
+        setMapFailed(true);
+        return;
+      }
       created = map;
       mapRef.current = map;
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
@@ -253,7 +262,10 @@ export default function NetworkMap({
         setReady(true);
       });
       map.setStyle(BASEMAP_STYLE, { transformStyle: nullSafeBasemapStyle });
-    }).catch(() => setBasemapWarning(true));
+    }).catch((error) => {
+      console.error("Map library could not load:", error);
+      setMapFailed(true);
+    });
     return () => {
       cancelled = true;
       created?.remove();
@@ -283,7 +295,9 @@ export default function NetworkMap({
   return (
     <div className="map-frame">
       <div ref={containerRef} className="network-map" />
-      {ready ? null : <div className="map-loading" role="status"><span /> Drawing the road network…</div>}
+      {mapFailed ? (
+        <div className="map-loading" role="status">This browser cannot draw the map (WebGL 2 is unavailable). The metrics and ranking table still work.</div>
+      ) : ready ? null : <div className="map-loading" role="status"><span /> Drawing the road network…</div>}
       <p className="sr-only">Use arrow keys to pan the map, plus and minus to zoom. All critical junctions are also available in the ranking table.</p>
       {mode === "compare" ? (
         <div className="compare-map-labels" aria-hidden="true">

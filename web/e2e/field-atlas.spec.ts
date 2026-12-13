@@ -134,6 +134,7 @@ test("map canvas fills its frame", async ({ page }) => {
   expect(frame!.height).toBeGreaterThan(0);
   expect(map!.height).toBeCloseTo(frame!.height, 1);
   await expect(page.getByText("Drawing the road network")).toBeHidden();
+  await expect(page.getByText("This browser cannot draw the map")).toHaveCount(0);
 });
 
 test("a shared scenario URL shows its metrics without pressing Run", async ({ page }) => {
@@ -146,6 +147,7 @@ test("the network still draws when the basemap style fails", async ({ page }) =>
   await page.reload();
   await expect(page.getByText("Basemap tiles are unavailable")).toBeVisible();
   await expect(page.getByText("Drawing the road network")).toBeHidden();
+  await expect(page.getByText("This browser cannot draw the map")).toHaveCount(0);
 });
 
 test("on a phone the scenario controls come before the map", async ({ page }) => {
