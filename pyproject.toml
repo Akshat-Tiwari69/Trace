@@ -1,0 +1,53 @@
+[project]
+name = "trace-route-resilience"
+version = "2.0.0"
+description = "TRACE — Route Resilience: satellite road extraction, routable graphs and junction-failure resilience analysis."
+readme = "README.md"
+requires-python = ">=3.11"
+# Dependencies are pinned per role in requirements-*.txt (see SETUP.md).
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    # Third-party DeprecationWarnings we can't fix from here: timm (a transitive
+    # dep of segmentation-models-pytorch) calls torch.jit.script /
+    # torch.jit.interface at import time (Tracker issue I-2).
+    "ignore:.*torch.jit.script.*is deprecated.*:DeprecationWarning",
+    "ignore:.*torch.jit.interface.*is deprecated.*:DeprecationWarning",
+    # #193: a deprecation raised from our own code is an error, so it is fixed
+    # before the library removes the old API.
+    "error::DeprecationWarning:src\\..*",
+    "error::PendingDeprecationWarning:src\\..*",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["notebooks", "web"]
+
+[tool.ruff.lint]
+# Syntax errors, pyflakes and bugbear across src/, deploy/ and tests/.
+select = ["E9", "F", "B"]
+ignore = [
+    "B008",  # FastAPI's File()/Form() defaults are the framework idiom
+    "B023",  # loop closures here are called within the same iteration
+    "B905",  # most zip() calls pair a sequence with its own shifted slice
+]
+
+[tool.ruff.format]
+# Formatting is enforced on src/app and deploy/ first (CI), widened over time.
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+follow_imports = "silent"
+files = ["src/app", "src/pipeline/p3_analysis"]
+
+[tool.coverage.run]
+source = ["src", "deploy"]
+omit = ["src/pipeline/p1_segment/experiments/*"]
+
+[tool.coverage.report]
+fail_under = 70
+show_missing = false
+skip_covered = true

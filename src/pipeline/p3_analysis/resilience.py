@@ -241,6 +241,7 @@ def worst_single_failure(
         )["resilience_index"]
         if worst_ri is None or ri < worst_ri:
             worst_node, worst_ri = node, ri
+    assert worst_ri is not None  # `checked` is non-empty
     return {
         "node": worst_node,
         "resilience_index": worst_ri,
@@ -310,8 +311,6 @@ def ablation_curve(
     Raises ``ValueError`` when the baseline efficiency is 0 (degenerate graph) —
     a silent 0.0 would be indistinguishable from "network destroyed".
     """
-    import networkx as nx
-
     nodes = _stable_nodes(graph)
     if steps is not None and steps < 0:
         raise ValueError("steps must be non-negative or None")

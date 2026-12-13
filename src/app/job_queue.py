@@ -93,7 +93,7 @@ def _next_seq() -> int:
             except FileNotFoundError:
                 continue
             if time.monotonic() - wait_started > SEQUENCE_LOCK_STALE_SECONDS + 5:
-                raise RuntimeError("timed out acquiring persistent queue sequence lock")
+                raise RuntimeError("timed out acquiring persistent queue sequence lock") from None
             time.sleep(0.005)
     try:
         try:
@@ -138,16 +138,19 @@ def submit(mask01: np.ndarray, resolution_m: float) -> str:
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     job_id = uuid.uuid4().hex
     atomic_write(_mask_path(job_id), lambda tmp: _save_mask(tmp, np.asarray(mask01)))
-    _write_state(job_id, {
-        "job_id": job_id,
-        "status": "queued",
-        "seq": _next_seq(),
-        "created_utc": _now(),
-        "started_utc": None,
-        "finished_utc": None,
-        "error": None,
-        "resolution_m": float(resolution_m),
-    })
+    _write_state(
+        job_id,
+        {
+            "job_id": job_id,
+            "status": "queued",
+            "seq": _next_seq(),
+            "created_utc": _now(),
+            "started_utc": None,
+            "finished_utc": None,
+            "error": None,
+            "resolution_m": float(resolution_m),
+        },
+    )
     return job_id
 
 
@@ -227,8 +230,13 @@ def cleanup(max_age_h: float = RETENTION_HOURS) -> int:
             continue
         created = datetime.fromisoformat(state["created_utc"])
         if created < cutoff:
-            for path in (_state_path(job_id), _mask_path(job_id), _result_path(job_id),
-                         _legacy_result_path(job_id), _claim_path(job_id)):
+            for path in (
+                _state_path(job_id),
+                _mask_path(job_id),
+                _result_path(job_id),
+                _legacy_result_path(job_id),
+                _claim_path(job_id),
+            ):
                 path.unlink(missing_ok=True)
             removed += 1
     return removed
@@ -238,7 +246,8 @@ def _process_one() -> bool:
     """Pop the oldest queued job and run it through analyze_mask(). Returns
     whether a job was found and processed (False = queue was empty)."""
     queued = [
-        (job_id, state) for job_id in _iter_job_ids()
+        (job_id, state)
+        for job_id in _iter_job_ids()
         if (state := _try_read_state(job_id)) is not None and state["status"] == "queued"
     ]
     if not queued:
@@ -342,9 +351,7 @@ def _load_result(path: Path) -> Any:
 
     payload = json.loads(path.read_text())
     if payload.get("schema_version") != 1:
-        raise RuntimeError(
-            f"unsupported upload result schema {payload.get('schema_version')!r}"
-        )
+        raise RuntimeError(f"unsupported upload result schema {payload.get('schema_version')!r}")
     table = payload["criticality"]
     criticality = pd.DataFrame(table["records"], columns=table["columns"])
     graph = nx.node_link_graph(payload["graph"], link="edges")
@@ -366,10 +373,10 @@ def _pid_alive(pid: int | None) -> bool:
     if os.name == "nt":
         import ctypes
 
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))  # type: ignore[attr-defined]
         if not handle:
             return False
-        ctypes.windll.kernel32.CloseHandle(handle)
+        ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
         return True
     try:
         os.kill(int(pid), 0)
@@ -450,7 +457,9 @@ def _sweep() -> None:
         removed = cleanup()
         log.info(
             "upload_jobs cleanup removed=%d bytes=%d budget=%d",
-            removed, disk_usage(), MAX_JOBS_BYTES,
+            removed,
+            disk_usage(),
+            MAX_JOBS_BYTES,
         )
     except Exception:  # noqa: BLE001 - a failed sweep must not kill the worker
         log.exception("upload_jobs cleanup failed")

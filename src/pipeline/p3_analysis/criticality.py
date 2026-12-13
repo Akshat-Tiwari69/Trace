@@ -186,7 +186,7 @@ def _graph_fingerprint(graph: "nx.Graph", weight: str) -> int:
     """
     multi = graph.is_multigraph()
     if multi:
-        edges = tuple(sorted(
+        edges: tuple[tuple, ...] = tuple(sorted(
             (min(u, v), max(u, v), k, round(float(d.get(weight, 0.0)), 3))
             for u, v, k, d in graph.edges(data=True, keys=True)
         ))

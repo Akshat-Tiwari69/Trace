@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     import networkx as nx
 
 
-def atomic_write(path: Path, writer: Callable[[Path], None]) -> None:
+def atomic_write(path: Path, writer: Callable[[Path], object]) -> None:
     """Write to ``<path>.tmp`` via ``writer``, then atomically replace ``path``.
 
     A crash mid-write leaves the previous artifact intact (the dashboard reads

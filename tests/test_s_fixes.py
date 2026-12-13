@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from src.pipeline.p2_graph.config import GraphConfig, sanitize_aoi
-from src.pipeline.p2_graph.graph_io import atomic_write, load_graphml, save_graphml
+from src.pipeline.p2_graph.graph_io import atomic_write, save_graphml
 
 
 # --------------------------------------------------------------------------- #

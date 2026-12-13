@@ -1,0 +1,28 @@
+# Weekly, grouped dependency updates (#168). Security updates also need
+# "Dependabot security updates" on in the repository settings.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule: { interval: weekly }
+    target-branch: dev
+    groups:
+      python: { patterns: ["*"] }
+  - package-ecosystem: pip
+    directory: "/deploy"
+    schedule: { interval: weekly }
+    target-branch: dev
+    groups:
+      deploy-python: { patterns: ["*"] }
+  - package-ecosystem: npm
+    directory: "/web"
+    schedule: { interval: weekly }
+    target-branch: dev
+    groups:
+      web: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: weekly }
+    target-branch: dev
+    groups:
+      actions: { patterns: ["*"] }

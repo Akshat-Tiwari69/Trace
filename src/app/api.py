@@ -217,8 +217,12 @@ def _app_release() -> dict:
         pass
     try:
         commit = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
-            timeout=5, check=True,
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         commit = None
@@ -355,9 +359,7 @@ def create_app(
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     development_origins = [
-        origin.strip()
-        for origin in os.getenv("TRACE_DEV_ORIGINS", "").split(",")
-        if origin.strip()
+        origin.strip() for origin in os.getenv("TRACE_DEV_ORIGINS", "").split(",") if origin.strip()
     ]
     if development_origins:
         app.add_middleware(
@@ -368,7 +370,7 @@ def create_app(
             allow_headers=["content-type", "if-none-match"],
         )
 
-    static_dir = Path(web_out or os.getenv("TRACE_WEB_OUT", "web/out"))
+    static_dir = Path(web_out or os.environ.get("TRACE_WEB_OUT", "web/out"))
     serve_static = (static_dir / "index.html").is_file()
     # web/out is a symlink that deploys switch to a new export after the restart
     # (deploy/update.sh), so re-read the hashes whenever it points elsewhere.
@@ -378,7 +380,9 @@ def create_app(
         key = os.path.realpath(static_dir) if serve_static else ""
         if key not in csp_cache:
             csp_cache.clear()
-            csp_cache[key] = _security_headers(_script_sources(static_dir if serve_static else None))
+            csp_cache[key] = _security_headers(
+                _script_sources(static_dir if serve_static else None)
+            )
         return csp_cache[key]
 
     limiter = _RateLimiter()
@@ -625,9 +629,7 @@ def create_app(
         return Response(
             json.dumps(payload, separators=(",", ":")),
             media_type="application/geo+json",
-            headers={
-                "Content-Disposition": f'attachment; filename="analysis-{job_id}.geojson"'
-            },
+            headers={"Content-Disposition": f'attachment; filename="analysis-{job_id}.geojson"'},
         )
 
     if serve_static:

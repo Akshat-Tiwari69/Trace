@@ -46,7 +46,7 @@ def post_once(body: bytes) -> dict:
     if not key:
         raise RuntimeError("MODAL_SEG_KEY is not configured")
     req = urllib.request.Request(
-        MODAL_SEG_URL,
+        MODAL_SEG_URL or "",
         data=body,
         headers={
             "Content-Type": "application/json",

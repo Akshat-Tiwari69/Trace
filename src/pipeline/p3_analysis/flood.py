@@ -83,7 +83,7 @@ def flood_comparison(graph, flooded: list[int], weight: str = "length_m",
     ends = {"flood": flood[-1].resilience_index,
             "targeted": targeted[-1].resilience_index,
             "random": random_curve[-1].resilience_index}
-    ranked = sorted(ends, key=ends.get)  # most damaging (lowest RI) first
+    ranked = sorted(ends, key=lambda name: ends[name])  # most damaging (lowest RI) first
     return {
         "n_flooded": steps,
         "random_seed": seed,
@@ -153,7 +153,7 @@ def run(aoi: str, sample_dir: Path = Path("data/sample"),
     bc = compute_betweenness(graph)
     if polygon is None:
         polygon = (_default_polygon(graph) if central
-                   else _polygon_around_node(graph, max(bc, key=bc.get)))
+                   else _polygon_around_node(graph, max(bc, key=lambda node: bc[node])))
     flooded = nodes_in_polygon(graph, polygon)
     if not flooded:
         raise SystemExit("flood polygon contains no nodes — widen it")

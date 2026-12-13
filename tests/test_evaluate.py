@@ -7,7 +7,6 @@ import json
 import networkx as nx
 
 from src.pipeline.p2_graph.graph_io import (
-    graph_to_geojson,
     load_geojson_graph,
     save_geojson,
 )

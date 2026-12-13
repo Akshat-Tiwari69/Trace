@@ -31,7 +31,7 @@ ATLAS_DIRS = (SAMPLE_DIR, ROOT / "data" / "atlas", ROOT / "data" / "atlas_privat
 DEFAULT_EFFICIENCY_SEED = 42
 
 
-def _finite(value: object, field: str) -> float:
+def _finite(value: Any, field: str) -> float:
     number = float(value)
     if not math.isfinite(number):
         raise ValueError(f"{field} must be finite")
@@ -95,9 +95,7 @@ def _graph_from_geojson(payload: dict) -> nx.MultiGraph:
             length_m=length,
             geometry=geometry,
             is_bridged=_truthy(properties.get("is_bridged")),
-            edge_betweenness=_finite(
-                properties.get("edge_betweenness", 0.0), "edge_betweenness"
-            ),
+            edge_betweenness=_finite(properties.get("edge_betweenness", 0.0), "edge_betweenness"),
         )
     if graph.number_of_nodes() < 2 or graph.number_of_edges() < 1:
         raise ValueError("sample graph is empty")
@@ -142,8 +140,7 @@ def _min_edge_data(graph: nx.MultiGraph, u: int, v: int) -> dict:
 def path_length(graph: nx.MultiGraph, path: tuple[int, ...] | list[int]) -> float:
     """Return a MultiGraph path length using Dijkstra's shortest parallel edge."""
     return sum(
-        float(_min_edge_data(graph, start, end)["length_m"])
-        for start, end in zip(path, path[1:])
+        float(_min_edge_data(graph, start, end)["length_m"]) for start, end in zip(path, path[1:])
     )
 
 
@@ -171,51 +168,55 @@ def representative_reroute(graph: nx.MultiGraph, disabled_node: int) -> dict | N
                 nx.shortest_path(perturbed, origin, destination, weight="length_m")
             )
         except nx.NetworkXNoPath:
-            disconnected.append({
-                "origin": int(origin),
-                "destination": int(destination),
-                "baseline_path": list(baseline_path),
-                "rerouted_path": None,
-                "baseline_length_m": baseline_length,
-                "rerouted_length_m": None,
-                "travel_time_delta_pct": None,
-                "delay_segments": [],
-                "disconnected": True,
-            })
+            disconnected.append(
+                {
+                    "origin": int(origin),
+                    "destination": int(destination),
+                    "baseline_path": list(baseline_path),
+                    "rerouted_path": None,
+                    "baseline_length_m": baseline_length,
+                    "rerouted_length_m": None,
+                    "travel_time_delta_pct": None,
+                    "delay_segments": [],
+                    "disconnected": True,
+                }
+            )
             continue
 
         rerouted_length = path_length(perturbed, rerouted_path)
         baseline_edges = {
             tuple(sorted((start, end))) for start, end in zip(baseline_path, baseline_path[1:])
         }
-        delay_segments = []
+        delay_segments: list[dict[str, Any]] = []
         for start, end in zip(rerouted_path, rerouted_path[1:]):
             if tuple(sorted((start, end))) not in baseline_edges:
                 contribution = (
-                    100.0
-                    * float(_min_edge_data(graph, start, end)["length_m"])
-                    / baseline_length
+                    100.0 * float(_min_edge_data(graph, start, end)["length_m"]) / baseline_length
                 )
-                delay_segments.append({
-                    "edge": [int(start), int(end)],
-                    "contribution_pct": contribution,
-                })
-        finite.append({
-            "origin": int(origin),
-            "destination": int(destination),
-            "baseline_path": list(baseline_path),
-            "rerouted_path": list(rerouted_path),
-            "baseline_length_m": baseline_length,
-            "rerouted_length_m": rerouted_length,
-            "travel_time_delta_pct": 100.0 * (rerouted_length / baseline_length - 1.0),
-            "delay_segments": sorted(
-                delay_segments,
-                key=lambda item: item["contribution_pct"],
-                reverse=True,
-            )[:5],
-            "disconnected": False,
-            "disconnected_pairs": 0,
-        })
+                delay_segments.append(
+                    {
+                        "edge": [int(start), int(end)],
+                        "contribution_pct": contribution,
+                    }
+                )
+        finite.append(
+            {
+                "origin": int(origin),
+                "destination": int(destination),
+                "baseline_path": list(baseline_path),
+                "rerouted_path": list(rerouted_path),
+                "baseline_length_m": baseline_length,
+                "rerouted_length_m": rerouted_length,
+                "travel_time_delta_pct": 100.0 * (rerouted_length / baseline_length - 1.0),
+                "delay_segments": sorted(
+                    delay_segments,
+                    key=lambda item: item["contribution_pct"],
+                    reverse=True,
+                )[:5],
+                "disconnected": False,
+                "disconnected_pairs": 0,
+            }
+        )
     if disconnected:
         return {**disconnected[0], "disconnected_pairs": len(disconnected)}
     return max(finite, key=lambda route: route["travel_time_delta_pct"]) if finite else None
@@ -225,15 +226,17 @@ def _criticality(path: Path) -> list[dict]:
     rows: list[dict] = []
     with path.open(newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
-            rows.append({
-                "node_id": int(row["node_id"]),
-                "betweenness": _finite(row["betweenness"], "betweenness"),
-                "rank": int(row["rank"]),
-                "is_critical": _truthy(row["is_critical"]),
-                "is_articulation": _truthy(row.get("is_articulation")),
-                "x": _finite(row["x"], "x"),
-                "y": _finite(row["y"], "y"),
-            })
+            rows.append(
+                {
+                    "node_id": int(row["node_id"]),
+                    "betweenness": _finite(row["betweenness"], "betweenness"),
+                    "rank": int(row["rank"]),
+                    "is_critical": _truthy(row["is_critical"]),
+                    "is_articulation": _truthy(row.get("is_articulation")),
+                    "x": _finite(row["x"], "x"),
+                    "y": _finite(row["y"], "y"),
+                }
+            )
     return sorted(rows, key=lambda row: row["rank"])
 
 
@@ -342,14 +345,28 @@ def load_dataset(aoi: str) -> AoiDataset:
 
 
 # What the picker and the studio show about where an atlas came from.
-ATLAS_FIELDS = ("area", "label", "region", "source", "model", "seen_in_training", "note", "osm_snapshot")
+ATLAS_FIELDS = (
+    "area",
+    "label",
+    "region",
+    "source",
+    "model",
+    "seen_in_training",
+    "note",
+    "osm_snapshot",
+)
 
 
 def list_atlases() -> list[dict]:
     """Picker cards: provenance and headline stats, without loading any graph."""
     stats = (
-        "node_count", "edge_count", "critical_count", "worst_single_loss",
-        "worst_single_node", "top_ranked_loss", "bbox",
+        "node_count",
+        "edge_count",
+        "critical_count",
+        "worst_single_loss",
+        "worst_single_node",
+        "top_ranked_loss",
+        "bbox",
     )
     rows = [
         {"aoi": aoi, **{key: record.get(key) for key in (*ATLAS_FIELDS, *stats)}}
@@ -385,7 +402,7 @@ def _simulate_cached(aoi: str, removed_node_ids: tuple[int, ...]) -> dict:
     unknown = [node for node in removed if node not in dataset.graph]
     if unknown:
         raise ValueError("Unknown node IDs: " + ", ".join(map(str, unknown)))
-    kwargs = {
+    kwargs: dict[str, Any] = {
         "baseline_efficiency": dataset.simulation_baseline_efficiency,
         "k": dataset.simulation_sample_size,
     }
@@ -441,7 +458,9 @@ def simulate_analysis(result: Any, removed_node_ids: list[int]) -> dict:
         "removed_node_ids": removed,
         "resilience_index": ri,
         "efficiency_loss": 1.0 - ri,
-        "largest_cc_fraction": _unit_interval(metrics["largest_cc_fraction"], "largest_cc_fraction"),
+        "largest_cc_fraction": _unit_interval(
+            metrics["largest_cc_fraction"], "largest_cc_fraction"
+        ),
         "active_largest_cc_fraction": _active_lcc_fraction(graph, removed),
         "efficiency_method": policy["method"],
         "efficiency_sample_size": policy["k"],
@@ -491,6 +510,7 @@ def analysis_payload(result: Any, job_id: str) -> dict:
 
 
 def _edge_coordinates(graph: nx.MultiGraph, u: int, v: int, geometry: Any) -> list[list[float]]:
+    coordinates: Any
     if hasattr(geometry, "coords"):
         coordinates = list(geometry.coords)
     elif isinstance(geometry, (list, tuple)):
@@ -508,39 +528,43 @@ def analysis_graph_geojson(result: Any) -> dict:
     graph = result.graph
     features: list[dict] = []
     for node_id, data in graph.nodes(data=True):
-        features.append({
-            "type": "Feature",
-            "geometry": {
-                "type": "Point",
-                "coordinates": [_finite(data["x"], "node.x"), _finite(data["y"], "node.y")],
-            },
-            "properties": {
-                "feature_type": "node",
-                "node_id": int(node_id),
-                "betweenness": _finite(data.get("betweenness", 0.0), "betweenness"),
-                "is_critical": bool(data.get("is_critical", False)),
-                "is_articulation": bool(data.get("is_articulation", False)),
-            },
-        })
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [_finite(data["x"], "node.x"), _finite(data["y"], "node.y")],
+                },
+                "properties": {
+                    "feature_type": "node",
+                    "node_id": int(node_id),
+                    "betweenness": _finite(data.get("betweenness", 0.0), "betweenness"),
+                    "is_critical": bool(data.get("is_critical", False)),
+                    "is_articulation": bool(data.get("is_articulation", False)),
+                },
+            }
+        )
     for u, v, key, data in graph.edges(keys=True, data=True):
-        features.append({
-            "type": "Feature",
-            "geometry": {
-                "type": "LineString",
-                "coordinates": _edge_coordinates(graph, u, v, data.get("geometry")),
-            },
-            "properties": {
-                "feature_type": "edge",
-                "u": int(u),
-                "v": int(v),
-                "edge_key": int(key),
-                "length_m": _finite(data["length_m"], "length_m"),
-                "is_bridged": bool(data.get("is_bridged", False)),
-                "edge_betweenness": _finite(
-                    data.get("edge_betweenness", 0.0), "edge_betweenness"
-                ),
-            },
-        })
+        features.append(
+            {
+                "type": "Feature",
+                "geometry": {
+                    "type": "LineString",
+                    "coordinates": _edge_coordinates(graph, u, v, data.get("geometry")),
+                },
+                "properties": {
+                    "feature_type": "edge",
+                    "u": int(u),
+                    "v": int(v),
+                    "edge_key": int(key),
+                    "length_m": _finite(data["length_m"], "length_m"),
+                    "is_bridged": bool(data.get("is_bridged", False)),
+                    "edge_betweenness": _finite(
+                        data.get("edge_betweenness", 0.0), "edge_betweenness"
+                    ),
+                },
+            }
+        )
     return {
         "type": "FeatureCollection",
         "features": features,

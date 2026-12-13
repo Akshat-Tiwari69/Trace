@@ -6,6 +6,7 @@ order: auth (constant-time, before the body is read), body size, JSON shape,
 base64, decoded size, and finally image decoding with a PNG/JPEG allow-list.
 Kept in its own module so it can be unit-tested without a GPU (#183).
 """
+
 from __future__ import annotations
 
 import base64

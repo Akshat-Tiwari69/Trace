@@ -10,15 +10,13 @@ is pulled in. The auth key lives in a Modal Secret (`roadseg-key`, env
 
 Deploy (from repo root, Modal authed):  modal deploy deploy/modal_app.py
 """
+
 from __future__ import annotations
 
 import modal
 from fastapi import Request
 
-MODEL_URL = (
-    "https://github.com/Akshat-Tiwari69/Trace/releases/download/"
-    "a4-roadseg-v4/road_v4.pt"
-)
+MODEL_URL = "https://github.com/Akshat-Tiwari69/Trace/releases/download/a4-roadseg-v4/road_v4.pt"
 # SHA-256 of the release asset above (== local models/road_v4.pt). The image
 # build fails closed on mismatch so a tampered/corrupted download can never be
 # baked in. Recompute (Get-FileHash / sha256sum) when a new release is deployed.
@@ -109,9 +107,7 @@ class Segmenter:
 
         img = self.guard.decode_rgb(image_bytes)  # PNG/JPEG only; GuardError(400)
         arr = np.asarray(img)  # HxWx3 uint8
-        prob = self.M.predict_large_prob(
-            self.net, arr, tile_size=self.tile, device="cuda"
-        )
+        prob = self.M.predict_large_prob(self.net, arr, tile_size=self.tile, device="cuda")
         mask = ((prob >= self.threshold).astype("uint8")) * 255
         out = io.BytesIO()
         Image.fromarray(mask, mode="L").save(out, format="PNG")
