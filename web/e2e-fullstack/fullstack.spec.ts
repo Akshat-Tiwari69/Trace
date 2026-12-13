@@ -66,6 +66,8 @@ test("a shared scenario URL reproduces the worst single failure", async ({ page 
   await page.goto(`/?city=${CITY}&mode=stress&junction=207&failed=207`);
   // J-207 is Delhi CP's true worst single failure (#163): about 10.7% lost.
   await expect(page.getByText(/10\.\d% efficiency lost/)).toBeVisible({ timeout: 20_000 });
+  // The route that crossed J-207 is drawn on the map (#194).
+  await expect(page.getByLabel("Map legend").getByText("Original route")).toBeVisible();
 });
 
 test("an area failure fails every junction in the radius and survives a reload", async ({ page }) => {

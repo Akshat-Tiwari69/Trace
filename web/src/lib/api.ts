@@ -71,6 +71,8 @@ export type SimulationResult = {
     travel_time_delta_pct: number | null;
     disconnected: boolean;
     disconnected_pairs?: number;
+    baseline_path?: number[];
+    rerouted_path?: number[] | null;
     [key: string]: unknown;
   } | null;
   route?: unknown;

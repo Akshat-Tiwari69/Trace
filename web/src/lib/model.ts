@@ -166,3 +166,40 @@ export function junctionsWithin<T extends { node_id: number; x: number; y: numbe
     .map((node) => node.node_id)
     .sort((a, b) => a - b);
 }
+
+type RouteGraph = { features: { geometry: { type: string; coordinates: unknown }; properties: Record<string, unknown> }[] };
+
+// The representative route as map lines (#194): the original route and the detour,
+// following each road's own geometry. Empty when the API reported no route.
+export function routeGeoJson(
+  graph: RouteGraph,
+  route: { baseline_path?: unknown; rerouted_path?: unknown } | null | undefined,
+): { type: "FeatureCollection"; features: { type: "Feature"; geometry: { type: "LineString"; coordinates: number[][] }; properties: { route: string } }[] } {
+  const edges = new Map<string, { u: number; coordinates: number[][]; length: number }>();
+  for (const feature of graph.features) {
+    const { feature_type: type, u, v, length_m: length } = feature.properties;
+    if (type !== "edge" || feature.geometry.type !== "LineString") continue;
+    const key = [Number(u), Number(v)].sort((a, b) => a - b).join("-");
+    const candidate = { u: Number(u), coordinates: feature.geometry.coordinates as number[][], length: Number(length ?? Infinity) };
+    const current = edges.get(key);
+    if (!current || candidate.length < current.length) edges.set(key, candidate); // routing uses the shortest parallel road
+  }
+  const line = (path: unknown): number[][] | null => {
+    if (!Array.isArray(path) || path.length < 2) return null;
+    const coordinates: number[][] = [];
+    for (let index = 1; index < path.length; index += 1) {
+      const [from, to] = [Number(path[index - 1]), Number(path[index])];
+      const edge = edges.get([from, to].sort((a, b) => a - b).join("-"));
+      if (!edge) return null;
+      const segment = edge.u === from ? edge.coordinates : [...edge.coordinates].reverse();
+      coordinates.push(...(coordinates.length ? segment.slice(1) : segment));
+    }
+    return coordinates;
+  };
+  const features = [];
+  for (const [name, path] of [["baseline", route?.baseline_path], ["reroute", route?.rerouted_path]] as const) {
+    const coordinates = line(path);
+    if (coordinates) features.push({ type: "Feature" as const, geometry: { type: "LineString" as const, coordinates }, properties: { route: name } });
+  }
+  return { type: "FeatureCollection", features };
+}

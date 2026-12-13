@@ -25,7 +25,7 @@ import {
   type GeoJsonCollection,
   type SimulationResult,
 } from "@/lib/api";
-import { formatCoordinates, formatMetric, parseNodeIds, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
+import { formatCoordinates, formatMetric, parseNodeIds, routeGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
 import type { WorkspaceMode } from "@/lib/types";
 
 const NetworkMap = dynamic(() => import("@/components/network-map"), {
@@ -130,6 +130,12 @@ export function ResilienceStudio({ source }: { source: StudioSource }) {
 
   // A result for a different failure set must not read as current.
   const stale = simulation != null && scenarioKey(simulation.removed_node_ids) !== scenarioKey(removedNodes);
+
+  // Only a current result's route is drawn; a stale one would mislead.
+  const route = useMemo(
+    () => (graph && simulation && !stale ? routeGeoJson(graph, simulation.representative_route) : null),
+    [graph, simulation, stale],
+  );
 
   const selected = useMemo(
     () => summary?.critical_nodes.find((row) => row.node_id === selectedNode) ?? null,
@@ -271,12 +277,15 @@ export function ResilienceStudio({ source }: { source: StudioSource }) {
             compareValue={compareValue}
             onSelectNode={setSelectedNode}
             label={summary.label}
+            route={route}
           />
           <div className="map-legend" aria-label="Map legend">
             <span><i className="legend-road" /> Road network</span>
             <span><i className="legend-critical" /> Critical</span>
             <span><i className="legend-failed" /> Failed</span>
             <span><i className="legend-inferred" /> Inferred</span>
+            {route?.features.some((feature) => feature.properties.route === "baseline") ? <span><i className="legend-route" /> Original route</span> : null}
+            {route?.features.some((feature) => feature.properties.route === "reroute") ? <span><i className="legend-reroute" /> Detour</span> : null}
           </div>
         </section>
 

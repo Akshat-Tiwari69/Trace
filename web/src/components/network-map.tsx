@@ -21,7 +21,11 @@ type Props = {
   compareValue: number;
   onSelectNode: (nodeId: number) => void;
   label: string;
+  /** The representative route and its detour (#194), drawn over the network. */
+  route?: GeoJsonCollection | null;
 };
+
+const EMPTY_ROUTE = { type: "FeatureCollection", features: [] };
 
 const EDGE_FILTER: FilterSpecification = ["==", ["get", "feature_type"], "edge"];
 const BASEMAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
@@ -92,11 +96,13 @@ export default function NetworkMap({
   compareValue,
   onSelectNode,
   label,
+  route = null,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre.Map | null>(null);
   const selectRef = useRef(onSelectNode);
   const stateRef = useRef({ layers, mode, removedNodes, selectedNode, compareValue });
+  const routeRef = useRef(route);
   const [basemapWarning, setBasemapWarning] = useState(false);
   const [ready, setReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
@@ -184,6 +190,23 @@ export default function NetworkMap({
             "line-width": ["interpolate", ["linear"], ["zoom"], 11, 2.8, 16, 6],
             "line-dasharray": [0.4, 1.2],
           },
+        });
+        map.addSource("route", { type: "geojson", data: (routeRef.current ?? EMPTY_ROUTE) as never });
+        map.addLayer({
+          id: "route-baseline",
+          type: "line",
+          source: "route",
+          filter: ["==", ["get", "route"], "baseline"],
+          layout: { "line-cap": "round" },
+          paint: { "line-color": "#0b1413", "line-width": 3, "line-dasharray": [1, 1.6] },
+        });
+        map.addLayer({
+          id: "route-detour",
+          type: "line",
+          source: "route",
+          filter: ["==", ["get", "route"], "reroute"],
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: { "line-color": "#2c84a6", "line-width": ["interpolate", ["linear"], ["zoom"], 11, 3, 16, 6], "line-opacity": 0.9 },
         });
         map.addLayer({
           id: "node-hit",
@@ -277,6 +300,11 @@ export default function NetworkMap({
     const map = mapRef.current;
     (map?.getSource("network") as GeoJSONSource | undefined)?.setData(graph as never);
   }, [graph]);
+
+  useEffect(() => {
+    routeRef.current = route;
+    (mapRef.current?.getSource("route") as GeoJSONSource | undefined)?.setData((route ?? EMPTY_ROUTE) as never);
+  }, [route]);
 
   useEffect(() => {
     const map = mapRef.current;

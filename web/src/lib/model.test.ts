@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clampResilience, criticalityCsv, formatCoordinates, formatMetric, groupAtlases, initialAnalysis, initialAoi, junctionsWithin, parseNodeIds, scenarioGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
+import { clampResilience, criticalityCsv, formatCoordinates, formatMetric, groupAtlases, initialAnalysis, initialAoi, junctionsWithin, parseNodeIds, routeGeoJson, scenarioGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
 
 describe("workspace model helpers", () => {
   it("never turns an empty or malformed URL list into junction 0", () => {
@@ -89,6 +89,24 @@ describe("atlas helpers", () => {
     expect(initialAnalysis(`?analysis=${"c".repeat(32)}&mode=stress`)).toBe("c".repeat(32));
     expect(initialAnalysis("?analysis=../result")).toBeNull();
     expect(initialAnalysis("?city=delhi_cp_osm")).toBeNull();
+  });
+
+  it("draws the original route and the detour along each road's geometry", () => {
+    const edge = (u: number, v: number, coordinates: number[][], length_m = 1) => ({
+      geometry: { type: "LineString", coordinates }, properties: { feature_type: "edge", u, v, length_m },
+    });
+    const graph = { features: [
+      edge(1, 2, [[0, 0], [1, 0]]),
+      edge(3, 2, [[2, 0], [1.5, 0.5], [1, 0]]), // stored 3 -> 2, walked 2 -> 3
+      edge(1, 3, [[0, 0], [2, 0]], 5),
+      edge(1, 3, [[0, 0], [1, 1], [2, 0]], 9), // a longer parallel road is ignored
+    ] };
+    const lines = routeGeoJson(graph, { baseline_path: [1, 2, 3], rerouted_path: [1, 3] });
+    expect(lines.features.map((feature) => feature.properties.route)).toEqual(["baseline", "reroute"]);
+    expect(lines.features[0].geometry.coordinates).toEqual([[0, 0], [1, 0], [1.5, 0.5], [2, 0]]);
+    expect(lines.features[1].geometry.coordinates).toEqual([[0, 0], [2, 0]]);
+    expect(routeGeoJson(graph, { baseline_path: [1, 2, 3], rerouted_path: null }).features).toHaveLength(1);
+    expect(routeGeoJson(graph, null).features).toHaveLength(0);
   });
 
   it("formats the area centre", () => {
