@@ -30,7 +30,11 @@ export type AtlasListing = AtlasProvenance & {
   node_count: number;
   edge_count: number;
   critical_count: number;
+  /** True worst single-junction failure (every junction checked). */
   worst_single_loss: number;
+  worst_single_node?: number | null;
+  /** Loss from failing the top-ranked (highest-betweenness) junction. */
+  top_ranked_loss?: number | null;
 };
 
 export type AoiSummary = AtlasProvenance & {
@@ -108,6 +112,7 @@ export type AnalysisResult = {
     critical_junctions?: number;
     articulation_points?: number;
     worst_junction?: number | null;
+    worst_junctions_checked?: number;
     [key: string]: unknown;
   };
   criticality: CriticalNode[];

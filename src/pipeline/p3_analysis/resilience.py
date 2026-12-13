@@ -209,6 +209,47 @@ def resilience_index(
     }
 
 
+def worst_single_failure(
+    graph: "nx.Graph",
+    candidates: list | None = None,
+    weight: str = "length_m",
+    k: int | None = None,
+    seed: int = EFFICIENCY_SEED,
+) -> dict | None:
+    """The single junction whose failure costs the most global efficiency.
+
+    The top-betweenness junction is often *not* this junction: a cut vertex
+    with modest betweenness can disconnect a whole district (#163). With
+    ``candidates=None`` every node is checked (exhaustive); otherwise only the
+    given nodes are, and ``exhaustive`` is False in the result. Uses the same
+    fixed-source sampling as :func:`resilience_index`, so the reported loss
+    equals what the simulator returns for that junction. Ties go to the
+    smallest node ID. Returns None for a graph with no nodes to check.
+    """
+    nodes = _stable_nodes(graph)
+    checked = nodes if candidates is None else [n for n in nodes if n in set(candidates)]
+    if not checked:
+        return None
+    fixed_sources = (
+        _sample_sources(graph, k, seed) if k is not None and k < graph.number_of_nodes() else None
+    )
+    base = global_efficiency(graph, weight, sources=fixed_sources)
+    worst_node, worst_ri = None, None
+    for node in checked:
+        ri = resilience_index(
+            graph, [node], weight=weight, baseline_efficiency=base, k=k, seed=seed
+        )["resilience_index"]
+        if worst_ri is None or ri < worst_ri:
+            worst_node, worst_ri = node, ri
+    return {
+        "node": worst_node,
+        "resilience_index": worst_ri,
+        "loss": 1.0 - worst_ri,
+        "checked": len(checked),
+        "exhaustive": candidates is None,
+    }
+
+
 def _validated_removals(graph: "nx.Graph", removed_nodes: list) -> list:
     removed = list(removed_nodes)
     if len(set(removed)) != len(removed):

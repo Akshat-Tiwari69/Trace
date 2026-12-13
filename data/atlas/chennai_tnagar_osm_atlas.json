@@ -16,8 +16,10 @@
   "node_count": 955,
   "edge_count": 1363,
   "critical_count": 96,
-  "worst_single_loss": 0.00917,
+  "worst_single_loss": 0.025673,
   "graph_sha256": "0f69d13b21e959f600f513af7cdd4458da13b23eba35574fb896d2bd7fc91557",
-  "generated_utc": "2026-10-06T08:25:54+00:00",
-  "git_commit": "031a18718a2cb446bbaae1c1a2e01b76184c4d35"
+  "generated_utc": "2026-12-13T17:45:12+00:00",
+  "git_commit": "2d0cb8bf3d1d48f9252747280d0dc8bd0ffc8355",
+  "worst_single_node": 808,
+  "top_ranked_loss": 0.00917
 }

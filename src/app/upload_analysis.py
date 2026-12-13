@@ -39,6 +39,11 @@ _analysis_semaphore = threading.BoundedSemaphore(_ANALYSIS_MAX_INFLIGHT)
 # skeletonize/betweenness pass instead.
 MAX_MASK_PIXELS = 4096 * 4096
 
+# Bounded worst-single-failure search for uploads: these many top junctions by
+# betweenness plus these many top cut vertices (articulation points).
+WORST_CANDIDATES_BY_BETWEENNESS = 20
+WORST_CANDIDATES_CUT_VERTICES = 20
+
 
 class AnalysisBusyError(RuntimeError):
     """Raised when another upload analysis is already running on this box."""
@@ -67,7 +72,7 @@ class AnalysisResult:
 
     graph: nx.MultiGraph  # skeleton_to_graph builds a MultiGraph (parallel branches, A37)
     criticality: pd.DataFrame            # node_id, betweenness, rank, is_critical, is_articulation, x, y
-    resilience_index: float              # RI after losing the #1 chokepoint (worst single failure)
+    resilience_index: float              # RI after the worst single junction failure found
     top_node: int | None                 # the #1 critical junction (None for a trivial graph)
     n_nodes: int
     n_edges: int
@@ -115,7 +120,7 @@ def analyze_mask(
         )
         from src.pipeline.p3_analysis.resilience import (
             efficiency_sampling_policy,
-            resilience_index,
+            worst_single_failure,
         )
 
         binary = (mask01 > 0).astype(np.uint8)
@@ -136,20 +141,23 @@ def analyze_mask(
         rows = rank_table(graph, bc)
         criticality = pd.DataFrame(rows)
 
-        # Headline number: how much routing efficiency the worst single junction
-        # loss costs — the product's core "resilience" statement for the
-        # uploaded network.
+        # Headline number: the worst single-junction failure (#163). The
+        # top-betweenness junction is often not it: a cut vertex can cost far
+        # more. Checking every junction is too slow for the shared CPU queue, so
+        # check the top junctions by betweenness plus the top cut vertices.
         efficiency_policy = efficiency_sampling_policy(graph)
         top_node = int(criticality.iloc[0]["node_id"]) if not criticality.empty else None
+        worst = None
         if top_node is not None:
-            metrics = resilience_index(
-                graph, [top_node], k=efficiency_policy["k"],
+            ranked = criticality.sort_values("rank")
+            cut = ranked[ranked["is_articulation"].astype(bool)] if "is_articulation" in ranked else ranked.iloc[:0]
+            candidates = {int(n) for n in ranked["node_id"].head(WORST_CANDIDATES_BY_BETWEENNESS)}
+            candidates |= {int(n) for n in cut["node_id"].head(WORST_CANDIDATES_CUT_VERTICES)}
+            worst = worst_single_failure(
+                graph, sorted(candidates), k=efficiency_policy["k"],
                 seed=efficiency_policy["seed"],
             )
-            ri = metrics["resilience_index"]
-        else:
-            ri = 1.0
-        ri = float(max(0.0, min(1.0, ri)))
+        ri = float(max(0.0, min(1.0, worst["resilience_index"] if worst else 1.0)))
 
         return AnalysisResult(
             graph=graph,
@@ -163,7 +171,8 @@ def analyze_mask(
                 "critical_junctions": int(criticality["is_critical"].sum()) if not criticality.empty else 0,
                 "articulation_points": int(criticality["is_articulation"].sum())
                 if "is_articulation" in criticality else 0,
-                "worst_junction": top_node,
+                "worst_junction": int(worst["node"]) if worst else None,
+                "worst_junctions_checked": worst["checked"] if worst else 0,
                 "efficiency_method": efficiency_policy["method"],
                 "efficiency_k": efficiency_policy["k"],
                 "efficiency_seed": efficiency_policy["seed"],

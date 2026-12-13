@@ -18,6 +18,8 @@
   "critical_count": 72,
   "worst_single_loss": 0.046398,
   "graph_sha256": "42d3d8211cdc48a3f2d86db5cab85bfeb9b57d38b2831e1d330bc98ab5497645",
-  "generated_utc": "2026-10-06T08:26:17+00:00",
-  "git_commit": "031a18718a2cb446bbaae1c1a2e01b76184c4d35"
+  "generated_utc": "2026-12-13T17:41:49+00:00",
+  "git_commit": "d777f6fa716aa04169f5774a3f35c10ada2712ab",
+  "worst_single_node": 418,
+  "top_ranked_loss": 0.046398
 }

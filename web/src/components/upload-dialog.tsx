@@ -242,13 +242,13 @@ export function UploadDialog({ open, onClose }: Props) {
                 failed={failed}
               />
             ) : null}
-            <div className="result-score"><span>Worst-junction resilience</span><strong>{formatMetric(result.resilience_index, { digits: 3 })}</strong><i style={{ "--result": result.resilience_index } as CSSProperties} /></div>
+            <div className="result-score"><span title="Resilience after the worst single-junction failure found among the top junctions by betweenness and the network's cut junctions">Worst single failure · RI</span><strong>{formatMetric(result.resilience_index, { digits: 3 })}</strong><i style={{ "--result": result.resilience_index } as CSSProperties} /></div>
             <dl>
               <div><dt>Junctions</dt><dd>{result.n_nodes}</dd></div>
               <div><dt>Road links</dt><dd>{result.n_edges}</dd></div>
               <div><dt>Critical</dt><dd>{result.summary.critical_junctions ?? "—"}</dd></div>
               <div><dt>Single points</dt><dd>{result.summary.articulation_points ?? "—"}</dd></div>
-              <div><dt>Worst junction</dt><dd>{result.top_node == null ? "—" : `J-${result.top_node}`}</dd></div>
+              <div><dt>Worst junction</dt><dd>{result.summary.worst_junction == null ? "—" : `J-${result.summary.worst_junction}`}</dd></div>
               <div><dt>Scale estimate</dt><dd>{result.resolution_m} m/px</dd></div>
             </dl>
             {result.criticality.length ? (

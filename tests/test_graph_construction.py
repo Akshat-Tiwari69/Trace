@@ -103,7 +103,7 @@ def test_upload_mask_to_graph_and_metrics_characterization():
     } == {"efficiency_method": "exact", "efficiency_k": None, "efficiency_seed": 42}
 
     assert _digest(payload) == (
-        "20303c7ac9988346cff5cec86ff967b6b448bf6076d09fa31e0d04e97db4b09d"
+        "d2416af0eebb9091ece09b2d202b5c16537b6f4c77d78676ab49b7f455d095fe"
     )
 
 
@@ -112,7 +112,7 @@ def test_upload_resilience_keeps_the_baseline_node_universe():
     from src.pipeline.p3_analysis.resilience import resilience_index
 
     result = analyze_mask(_two_component_mask(), resolution_m=0.5)
-    expected = resilience_index(result.graph, [result.top_node])["resilience_index"]
+    expected = resilience_index(result.graph, [result.summary["worst_junction"]])["resilience_index"]
 
     assert result.resilience_index == pytest.approx(expected)
 

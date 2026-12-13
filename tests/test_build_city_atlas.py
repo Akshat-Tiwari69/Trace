@@ -30,12 +30,21 @@ def test_area_square_shrinks_to_fit_a_smaller_cached_extract(tmp_path):
     assert max(_side_m(bbox)) < 2000
 
 
-def test_record_counts_match_the_artifacts(tmp_path):
+def test_record_counts_match_the_artifacts(tmp_path, monkeypatch):
+    from src.pipeline.p3_analysis import resilience
+
+    # The exhaustive worst-junction search has its own tests; keep this one fast
+    # by checking only the top-ranked junction and one other.
+    search = resilience.worst_single_failure
+    monkeypatch.setattr(resilience, "worst_single_failure",
+                        lambda graph, **kw: search(graph, candidates=sorted(graph)[:2], **kw))
     for suffix in ("_graph.geojson", "_criticality.csv", "_resilience.csv"):
         shutil.copyfile(ROOT / "data/sample" / f"panaji_demo{suffix}", tmp_path / f"panaji_demo{suffix}")
     record = json.loads(write_record("panaji_demo", tmp_path, {"source": "osm"}).read_text())
     assert (record["node_count"], record["edge_count"], record["critical_count"]) == (573, 828, 57)
     assert 0 < record["worst_single_loss"] < 1
+    assert isinstance(record["worst_single_node"], int)
+    assert 0 < record["top_ranked_loss"] < 1
 
 
 def test_committed_atlases_match_their_records():
@@ -47,3 +56,6 @@ def test_committed_atlases_match_their_records():
         assert record["source"] == "osm" and record["model"] is None, path.name
         assert hashlib.sha256(graph.read_bytes()).hexdigest() == record["graph_sha256"], path.name
         assert record["label"] and record["region"].startswith("IN-")
+        # The true worst single failure can never be milder than the top-ranked one.
+        assert record["worst_single_loss"] >= record["top_ranked_loss"] - 1e-5, path.name
+        assert isinstance(record["worst_single_node"], int), path.name

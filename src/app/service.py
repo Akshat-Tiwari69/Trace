@@ -347,7 +347,10 @@ ATLAS_FIELDS = ("area", "label", "region", "source", "model", "seen_in_training"
 
 def list_atlases() -> list[dict]:
     """Picker cards: provenance and headline stats, without loading any graph."""
-    stats = ("node_count", "edge_count", "critical_count", "worst_single_loss", "bbox")
+    stats = (
+        "node_count", "edge_count", "critical_count", "worst_single_loss",
+        "worst_single_node", "top_ranked_loss", "bbox",
+    )
     rows = [
         {"aoi": aoi, **{key: record.get(key) for key in (*ATLAS_FIELDS, *stats)}}
         for aoi, (_, record) in atlas_registry().items()
