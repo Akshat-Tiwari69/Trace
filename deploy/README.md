@@ -124,7 +124,22 @@ systemctl --user start roadresilience-update.service
 journalctl --user -u roadresilience-update.service -n 100 --no-pager
 ```
 
-`deploy/update.sh` resolves the ref to a commit, installs pinned Python packages, performs a clean npm install and static export, restarts the service, and polls `/healthz`. Any install, build, restart, or health failure restores the previous commit, dependencies, web export, and service.
+`deploy/update.sh` resolves the ref to a commit and then:
+
+1. builds the static export in a scratch `git worktree`, never in the live directory, and stores it as `~/trace-web/<sha>/` (the previous release's hashed `_next/static` chunks are copied in, so tabs opened before the deploy keep working);
+2. hard-syncs `~/Trace` to the target, installs pinned Python packages, writes `data/outputs/release.json` (read by `/api/v1/version`), restarts the service, and polls `/healthz`;
+3. only once the new backend is healthy, switches the `web/out` symlink to the new export with an atomic rename.
+
+`web/out` is a symlink to the live release. The first run after this layout change adopts the old in-place `web/out` as a release. The three newest web releases are kept, so a rollback never rebuilds anything.
+
+Any failure restores the previous commit, dependencies, web export and service, and records the failed target in `~/.config/roadresilience/failed_ref`. While `DEPLOY_REF` still names that commit, the timer does nothing: no rebuild and no restart every 2 minutes. To retry, fix the release and set a new `DEPLOY_REF`, or retry the same one with:
+
+```bash
+rm ~/.config/roadresilience/failed_ref
+systemctl --user start roadresilience-update.service
+```
+
+Failures write a `DEPLOY ALERT` line to the journal. Set `ALERT_WEBHOOK_URL=<https url>` in `deploy.env` (for example an ntfy.sh topic or a Slack incoming webhook) to also get a push message.
 
 Do not run `update.sh` directly unless the same `DEPLOY_REF` is exported in that shell.
 
@@ -137,6 +152,8 @@ Do not run `update.sh` directly unless the same `DEPLOY_REF` is exported in that
 - `GET /api/v1/usage` shows today's counters (uploads, Modal calls, successes, failures, rejections); the journal gets one `daily usage` line per day. Also set a spend alert in the Modal dashboard.
 
 Set the variables in `~/.config/roadresilience/env` to change the defaults.
+
+See [`RUNBOOK.md`](RUNBOOK.md) for monitoring, alerts and recovery.
 
 ## 6. Production verification
 
