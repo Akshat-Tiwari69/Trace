@@ -28,6 +28,13 @@ def _image_bytes(*, size: tuple[int, int] = (64, 64), format: str = "PNG") -> by
     return output.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def _isolated_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.app import usage
+
+    monkeypatch.setattr(usage, "USAGE_PATH", tmp_path / "usage.json")
+
+
 @pytest.fixture(scope="module")
 def client() -> TestClient:
     with TestClient(create_app(start_worker=False)) as test_client:
@@ -37,7 +44,10 @@ def client() -> TestClient:
 def test_health_and_security_headers(client: TestClient) -> None:
     response = client.get("/healthz")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    health = response.json()
+    assert health["status"] == "ok"
+    assert {"worker_alive", "queue_depth", "disk_free_mb", "modal_configured", "commit"} <= set(health)
+    assert "MODAL_SEG_KEY" not in response.text
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert "default-src 'self'" in response.headers["content-security-policy"]
@@ -380,6 +390,7 @@ def test_analysis_job_ids_and_failures_do_not_leak_paths(
 
     assert unsafe.status_code == 404
     assert failed.json()["error"] == "Analysis failed. Try another image."
+    assert failed.json()["error_code"] == "internal_error"
     assert "secret" not in failed.text
     assert failed_result.status_code == 422
     assert "secret" not in failed_result.text
@@ -408,7 +419,7 @@ def test_static_export_is_served_after_api_routes(tmp_path: Path) -> None:
         health = static_client.get("/healthz")
     assert homepage.status_code == 200
     assert "Field atlas" in homepage.text
-    assert health.json() == {"status": "ok"}
+    assert health.json()["status"] == "ok"
 
 
 def test_html_revalidates_after_deploys_while_hashed_assets_stay_immutable(
@@ -546,3 +557,134 @@ def test_an_uploaded_network_can_be_stress_tested(monkeypatch: pytest.MonkeyPatc
     assert payload["active_largest_cc_fraction"] == pytest.approx(0.5)
     assert unknown.status_code == 422
     assert empty.status_code == 422
+
+
+@pytest.mark.parametrize("code", ["no_roads_found", "image_too_large", "analysis_timeout", "internal_error"])
+def test_failed_analysis_reports_a_public_reason(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
+    monkeypatch.setattr(api.job_queue, "status", lambda _job_id: {
+        "job_id": JOB_ID, "status": "failed", "error_code": code,
+        "error": "Traceback at /srv/app/src/pipeline/x.py",
+    })
+    with TestClient(create_app()) as analysis_client:
+        status = analysis_client.get(f"/api/v1/analyses/{JOB_ID}")
+        result = analysis_client.get(f"/api/v1/analyses/{JOB_ID}/result")
+    assert status.json()["error_code"] == code
+    assert status.json()["error"] == api.FAILURE_MESSAGES[code]
+    assert result.json()["detail"] == api.FAILURE_MESSAGES[code]
+    assert "/srv" not in status.text + result.text
+
+
+def test_unknown_failure_code_falls_back_to_the_generic_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
+    monkeypatch.setattr(api.job_queue, "status", lambda _job_id: {
+        "job_id": JOB_ID, "status": "failed", "error_code": "made_up"})
+    with TestClient(create_app()) as analysis_client:
+        status = analysis_client.get(f"/api/v1/analyses/{JOB_ID}").json()
+    assert status["error_code"] == "internal_error"
+
+
+@pytest.mark.parametrize(
+    ("host", "key"),
+    [
+        ("203.0.113.7", "203.0.113.7"),
+        ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:ffff:ffff:ffff:fffe", "2001:db8:1:2::/64"),
+        ("::ffff:203.0.113.7", "203.0.113.7"),
+    ],
+)
+def test_ipv6_clients_are_rate_limited_by_their_64_prefix(host: str, key: str) -> None:
+    request = SimpleNamespace(client=SimpleNamespace(host=host))
+    assert api._client_key(request) == key
+
+
+def _upload(client: TestClient):
+    return client.post(
+        "/api/v1/analyses",
+        files={"image": ("roads.png", _image_bytes(), "image/png")},
+        data={"confirm_external_processing": "true"},
+    )
+
+
+def _ready_for_upload(monkeypatch: pytest.MonkeyPatch, calls: list) -> None:
+    mask = io.BytesIO()
+    Image.new("L", (64, 64), 255).save(mask, format="PNG")
+    monkeypatch.setattr(api.modal_client, "MODAL_SEG_URL", "https://modal.invalid/segment")
+    monkeypatch.setenv("MODAL_SEG_KEY", "test-key")
+    monkeypatch.setattr(api.modal_client, "call", lambda _v: calls.append(1) or (mask.getvalue(), 0.5))
+    monkeypatch.setattr(api.job_queue, "cleanup", lambda: 0)
+    monkeypatch.setattr(api.job_queue, "pending_count", lambda: 0)
+    monkeypatch.setattr(api.job_queue, "over_budget", lambda: False)
+    monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
+    monkeypatch.setattr(api.job_queue, "submit", lambda *_a, **_k: JOB_ID)
+    monkeypatch.setattr(api.job_queue, "position", lambda _job_id: 0)
+
+
+def test_global_upload_budget_survives_a_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.app import usage
+
+    calls: list = []
+    _ready_for_upload(monkeypatch, calls)
+    monkeypatch.setattr(usage, "DAILY_UPLOAD_BUDGET", 2)
+    with TestClient(create_app()) as first:
+        assert _upload(first).status_code == 202
+        assert _upload(first).status_code == 202
+    # A restarted process reads the persisted count and keeps refusing.
+    with TestClient(create_app()) as restarted:
+        refused = _upload(restarted)
+        counts = restarted.get("/api/v1/usage").json()
+    assert refused.status_code == 503
+    assert refused.json()["detail"] == "Daily analysis limit reached. Try again tomorrow."
+    assert len(calls) == 2
+    assert counts["uploads_accepted"] == 2 and counts["modal_ok"] == 2
+    assert counts["rejected_budget"] == 1 and counts["daily_budget"] == 2
+
+
+def test_hourly_budget_is_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.app import usage
+
+    calls: list = []
+    _ready_for_upload(monkeypatch, calls)
+    monkeypatch.setattr(usage, "HOURLY_UPLOAD_BUDGET", 1)
+    with TestClient(create_app()) as upload_client:
+        assert _upload(upload_client).status_code == 202
+        assert _upload(upload_client).status_code == 503
+    assert len(calls) == 1
+
+
+def test_spent_disk_budget_refuses_uploads_before_modal(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list = []
+    _ready_for_upload(monkeypatch, calls)
+    monkeypatch.setattr(api.job_queue, "over_budget", lambda: True)
+    with TestClient(create_app()) as upload_client:
+        response = _upload(upload_client)
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Image analysis storage is full. Try again later."
+    assert calls == []
+
+
+def test_version_reports_commit_model_and_atlases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    release_file = tmp_path / "release.json"
+    release_file.write_text('{"commit": "abc123", "tag": "v2.0.0", "deployed_utc": "2026-12-13T00:00:00+00:00"}')
+    monkeypatch.setattr(api, "RELEASE_FILE", release_file)
+    with TestClient(create_app(start_worker=False)) as fresh:
+        payload = fresh.get("/api/v1/version").json()
+        health = fresh.get("/healthz").json()
+    assert (payload["commit"], payload["tag"]) == ("abc123", "v2.0.0")
+    assert health["commit"] == "abc123"
+    assert payload["model"]["release"] == "a4-roadseg-v4"
+    assert len(payload["model"]["sha256"]) == 64
+    listed = client.get("/api/v1/aois").json()["aois"]
+    assert payload["atlas_count"] == len(listed)
+    assert all(len(row["graph_sha256"] or "") == 64 for row in payload["atlases"])
+
+
+def test_health_fails_when_the_queue_worker_is_dead(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
+    monkeypatch.setattr(api.job_queue, "worker_alive", lambda: False)
+    with TestClient(create_app()) as fresh:
+        response = fresh.get("/healthz")
+    assert response.status_code == 503
+    assert response.json()["status"] == "degraded"

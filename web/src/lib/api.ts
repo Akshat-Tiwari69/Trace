@@ -86,6 +86,14 @@ export type AnalysisJob = {
   started_utc?: string | null;
   finished_utc?: string | null;
   error?: string | null;
+  error_code?: "no_roads_found" | "image_too_large" | "analysis_timeout" | "internal_error" | null;
+};
+
+export type VersionInfo = {
+  commit: string | null;
+  tag: string | null;
+  model: { release: string | null; sha256: string | null; threshold: number | null };
+  atlas_count: number;
 };
 
 export type AnalysisResult = {
@@ -147,6 +155,17 @@ function checkedAnalysisUrl(path: string): string {
     throw new ApiError("Invalid analysis URL", 400);
   }
   return path;
+}
+
+export function fetchVersion(): Promise<VersionInfo> {
+  return fetchJson("/api/v1/version");
+}
+
+export function releaseLabel(version: VersionInfo): string | null {
+  const release = version.tag ?? (version.commit ? version.commit.slice(0, 7) : null);
+  if (!release) return null;
+  const model = version.model?.release ? ` · model ${version.model.release}` : "";
+  return `Release ${release}${model}`;
 }
 
 export function fetchAtlases(): Promise<{ aois: AtlasListing[] }> {

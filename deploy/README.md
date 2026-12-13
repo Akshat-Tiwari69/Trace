@@ -128,6 +128,16 @@ journalctl --user -u roadresilience-update.service -n 100 --no-pager
 
 Do not run `update.sh` directly unless the same `DEPLOY_REF` is exported in that shell.
 
+### Upload retention, disk and GPU budget
+
+- Every upload job is deleted 24 hours after it was created; the queue worker sweeps every 10 minutes and logs `upload_jobs cleanup removed=… bytes=…`. The mask is deleted as soon as the analysis finishes or fails.
+- `data/outputs/upload_jobs/` is capped by `TRACE_UPLOAD_JOBS_MAX_MB` (default 512). Over the cap, new uploads get `503`.
+- Each accepted upload is one paid Modal call. A global budget, persisted in `data/outputs/usage.json` so restarts don't reset it, caps uploads at `TRACE_DAILY_UPLOAD_BUDGET` (default 200, UTC day) and `TRACE_HOURLY_UPLOAD_BUDGET` (default 40). Over budget, uploads get `503 Daily analysis limit reached`.
+- Per-client limits key IPv4 clients by address and IPv6 clients by their `/64`.
+- `GET /api/v1/usage` shows today's counters (uploads, Modal calls, successes, failures, rejections); the journal gets one `daily usage` line per day. Also set a spend alert in the Modal dashboard.
+
+Set the variables in `~/.config/roadresilience/env` to change the defaults.
+
 ## 6. Production verification
 
 ```bash
@@ -135,12 +145,15 @@ systemctl --user status roadresilience.service roadresilience-update.timer
 journalctl --user -u roadresilience.service -n 100 --no-pager
 curl -fsS http://127.0.0.1:8000/healthz
 curl -fsS https://trace.tiwaribabu.in/healthz
-curl -fsS https://trace.tiwaribabu.in/api/v1/aois/panaji_demo
+curl -fsS https://trace.tiwaribabu.in/api/v1/version
+curl -fsS https://trace.tiwaribabu.in/api/v1/aois/delhi_cp_osm
 curl --http1.1 --resolve trace.tiwaribabu.in:443:127.0.0.1 \
   -o /dev/null -sS -w '%{http_code}\n' \
   -H 'Host: invalid.example' \
   https://trace.tiwaribabu.in/healthz
 ```
+
+`/healthz` reports the worker, queue depth, free disk and whether Modal is configured, and returns `503` when the queue worker is dead. `/api/v1/version` must show the commit that `DEPLOY_REF` names, the model release and SHA-256, and the atlas count.
 
 The final command must return `421`; it proves Caddy rejects a Host header that disagrees with the TLS SNI name.
 

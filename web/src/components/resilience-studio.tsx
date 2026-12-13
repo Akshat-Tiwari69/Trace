@@ -11,6 +11,7 @@ import { MetricStrip } from "@/components/metric-strip";
 import { ModeSwitcher } from "@/components/mode-switcher";
 import { RankingsTable } from "@/components/rankings-table";
 import { ResilienceChart } from "@/components/resilience-chart";
+import { ReleaseBadge } from "@/components/release-badge";
 import { ScenarioPanel } from "@/components/scenario-panel";
 import { UploadDialog } from "@/components/upload-dialog";
 import {
@@ -305,7 +306,7 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
               ) : null}
             </>
           ) : <p>Select a critical junction from the map or ranking.</p>}
-          <footer><span>Metric</span><strong>Baseline-normalized global efficiency</strong></footer>
+          <footer><span>Metric</span><strong>Baseline-normalized global efficiency</strong><ReleaseBadge /></footer>
         </aside>
 
         <section className="timeline-panel" id="resilience-timeline" aria-label="Resilience timeline">

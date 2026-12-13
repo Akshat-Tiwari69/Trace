@@ -1,10 +1,21 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchAoi, runSimulation, submitAnalysis, UPLOAD_TIMEOUT_MS } from "@/lib/api";
+import { fetchAoi, releaseLabel, runSimulation, submitAnalysis, UPLOAD_TIMEOUT_MS } from "@/lib/api";
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("releaseLabel", () => {
+  const model = { release: "a4-roadseg-v4", sha256: null, threshold: null };
+  it("prefers the release tag and names the model", () => {
+    expect(releaseLabel({ commit: "30bf7453b5", tag: "v2.0.0", model, atlas_count: 13 })).toBe("Release v2.0.0 · model a4-roadseg-v4");
+  });
+  it("falls back to a short commit, and to nothing without one", () => {
+    expect(releaseLabel({ commit: "30bf7453b5", tag: null, model, atlas_count: 13 })).toBe("Release 30bf745 · model a4-roadseg-v4");
+    expect(releaseLabel({ commit: null, tag: null, model, atlas_count: 0 })).toBeNull();
+  });
 });
 
 describe("API client", () => {

@@ -188,3 +188,76 @@ def test_cleanup_removes_old_files():
     fresh_id = job_queue.submit(_grid_mask(), resolution_m=0.5)
     assert job_queue.cleanup(max_age_h=24) == 0
     assert job_queue._state_path(fresh_id).exists()
+
+
+def test_mask_is_deleted_once_a_job_finishes_or_fails():
+    done = job_queue.submit(_grid_mask(), resolution_m=0.5)
+    failed = job_queue.submit(np.zeros((128, 128), np.uint8), resolution_m=0.5)
+    assert job_queue._mask_path(done).exists()
+    job_queue._process_one()
+    job_queue._process_one()
+    assert job_queue.status(done)["status"] == "done"
+    assert job_queue.status(failed)["status"] == "failed"
+    assert not job_queue._mask_path(done).exists()
+    assert not job_queue._mask_path(failed).exists()
+    assert job_queue.result(done).n_nodes > 0
+
+
+def test_failed_job_records_a_public_error_code():
+    no_roads = job_queue.submit(np.zeros((128, 128), np.uint8), resolution_m=0.5)
+    job_queue._process_one()
+    assert job_queue.status(no_roads)["error_code"] == "no_roads_found"
+
+
+def test_periodic_sweep_removes_expired_jobs_without_new_uploads():
+    job_id = job_queue.submit(_grid_mask(), resolution_m=0.5)
+    state = job_queue.status(job_id)
+    state["created_utc"] = (datetime.now(timezone.utc) - timedelta(hours=25)).isoformat(
+        timespec="seconds"
+    )
+    job_queue._write_state(job_id, state)
+    job_queue._sweep()  # what the worker loop runs every CLEANUP_INTERVAL_S
+    assert not job_queue._state_path(job_id).exists()
+
+
+def test_disk_budget_reports_when_spent(monkeypatch):
+    assert job_queue.disk_usage() == 0 and not job_queue.over_budget()
+    job_queue.submit(_grid_mask(), resolution_m=0.5)
+    assert job_queue.disk_usage() > 0
+    monkeypatch.setattr(job_queue, "MAX_JOBS_BYTES", job_queue.disk_usage())
+    assert job_queue.over_budget()
+
+
+def test_reused_pid_after_a_reboot_is_treated_as_a_dead_owner(monkeypatch):
+    job_id = job_queue.submit(_grid_mask(), resolution_m=0.5)
+    state = job_queue.status(job_id)
+    # The recorded owner PID is alive (it is this process) but belongs to a
+    # previous boot, as happens when PIDs restart from low numbers.
+    state.update({
+        "status": "running",
+        "owner_pid": os.getpid(),
+        "owner": {"pid": os.getpid(), "boot_id": "previous-boot", "start": "1"},
+    })
+    job_queue._write_state(job_id, state)
+    monkeypatch.setattr(job_queue, "_boot_id", lambda: "current-boot")
+    assert job_queue._recover_stale_running() == 1
+    assert job_queue.status(job_id)["status"] == "queued"
+
+
+def test_reused_pid_with_a_different_start_time_is_a_dead_owner():
+    job_id = job_queue.submit(_grid_mask(), resolution_m=0.5)
+    state = job_queue.status(job_id)
+    identity = job_queue._process_identity(os.getpid())
+    state.update({"status": "running", "owner_pid": os.getpid(),
+                  "owner": {**identity, "start": "not-this-process"}})
+    job_queue._write_state(job_id, state)
+    assert job_queue._recover_stale_running() == 1
+
+
+def test_matching_owner_identity_is_not_recovered():
+    job_id = job_queue.submit(_grid_mask(), resolution_m=0.5)
+    state = job_queue.status(job_id)
+    state.update({"status": "running", "owner_pid": os.getpid(),
+                  "owner": job_queue._process_identity(os.getpid())})
+    job_queue._write_state(job_id, state)
+    assert job_queue._recover_stale_running() == 0

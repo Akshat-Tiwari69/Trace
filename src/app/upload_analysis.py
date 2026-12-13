@@ -44,6 +44,23 @@ class AnalysisBusyError(RuntimeError):
     """Raised when another upload analysis is already running on this box."""
 
 
+class AnalysisInputError(ValueError):
+    """A safe, user-facing reason the uploaded image can't be analysed.
+
+    ``public_code`` is one of the fixed failure codes the API shows to users.
+    """
+
+    public_code = "internal_error"
+
+
+class NoRoadsFoundError(AnalysisInputError):
+    public_code = "no_roads_found"
+
+
+class ImageTooLargeError(AnalysisInputError):
+    public_code = "image_too_large"
+
+
 @dataclass
 class AnalysisResult:
     """Everything the dashboard needs to present an uploaded network's analysis."""
@@ -77,7 +94,7 @@ def analyze_mask(
     """
     mask01 = np.asarray(mask01)
     if mask01.size > MAX_MASK_PIXELS:
-        raise ValueError(
+        raise ImageTooLargeError(
             f"That image is {mask01.size / 1e6:.1f} MP — larger than the "
             f"{MAX_MASK_PIXELS / 1e6:.0f} MP limit for in-app analysis. Crop or "
             "downscale it and try again."
@@ -109,7 +126,7 @@ def analyze_mask(
         graph, _heal, _, _, _ = construct_graph(binary, graph_cfg)
 
         if graph.number_of_nodes() < 2 or graph.number_of_edges() < 1:
-            raise ValueError(
+            raise NoRoadsFoundError(
                 "the extracted mask has essentially no road network — try a clearer "
                 "or better-resolution capture (~0.5 m/pixel neighbourhood zoom)."
             )

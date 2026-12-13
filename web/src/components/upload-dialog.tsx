@@ -303,7 +303,7 @@ export function UploadDialog({ open, onClose }: Props) {
           </form>
         )}
 
-        <footer className="dialog-footnote"><span>Privacy boundary</span><p>The public server retains only short-lived job artifacts. Upload coordinates remain in honest image space.</p></footer>
+        <footer className="dialog-footnote"><span>Privacy boundary</span><p>Results are deleted 24 hours after upload, and anyone with the result link can open them until then. The extracted mask is deleted as soon as the analysis finishes. Upload coordinates remain in honest image space.</p></footer>
       </div>
     </dialog>
   );

@@ -18,6 +18,14 @@ _MAX_INFLIGHT = 2
 _semaphore = threading.BoundedSemaphore(_MAX_INFLIGHT)
 
 
+_last_threshold: float | None = None
+
+
+def last_threshold() -> float | None:
+    """Mask threshold the endpoint reported on its last successful call."""
+    return _last_threshold
+
+
 class EndpointBusyError(RuntimeError):
     """Raised when all in-flight GPU slots are occupied."""
 
@@ -93,4 +101,8 @@ def call(image_bytes: bytes, retries: int = 2) -> tuple[bytes, float | None]:
         raise RuntimeError("endpoint returned an undecodable mask") from error
     if not mask_png:
         raise RuntimeError("endpoint returned an empty mask")
-    return mask_png, output.get("threshold")
+    global _last_threshold
+    threshold = output.get("threshold")
+    if isinstance(threshold, (int, float)):
+        _last_threshold = float(threshold)
+    return mask_png, threshold
