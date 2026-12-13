@@ -77,7 +77,8 @@ jobs:
       - name: Install browsers
         run: npx playwright install --with-deps chromium firefox webkit
       - name: Browser, responsive, and accessibility tests (Chromium, Firefox, WebKit, Mobile Safari)
-        run: npm run test:e2e
+        # xvfb gives headed Firefox a display, and with it software WebGL 2 for the map.
+        run: xvfb-run --auto-servernum npm run test:e2e
       - name: Lighthouse CI on the static export
         run: npx --yes @lhci/cli@0.17.0 autorun --config=./lighthouserc.json
 
