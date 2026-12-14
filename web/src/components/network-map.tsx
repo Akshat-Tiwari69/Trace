@@ -2,7 +2,7 @@
 
 import "maplibre-gl/dist/maplibre-gl.css";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type * as MapLibre from "maplibre-gl";
 import type { FilterSpecification, GeoJSONSource, StyleSpecification } from "maplibre-gl";
 
@@ -23,6 +23,10 @@ type Props = {
   label: string;
   /** The representative route and its detour (#194), drawn over the network. */
   route?: GeoJsonCollection | null;
+  /** While drawing an area failure (#176), map clicks add corners instead of selecting. */
+  drawing?: boolean;
+  area?: GeoJsonCollection | null;
+  onMapClick?: (lngLat: [number, number]) => void;
 };
 
 const EMPTY_ROUTE = { type: "FeatureCollection", features: [] };
@@ -97,17 +101,35 @@ export default function NetworkMap({
   onSelectNode,
   label,
   route = null,
+  drawing = false,
+  area = null,
+  onMapClick,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibre.Map | null>(null);
   const selectRef = useRef(onSelectNode);
   const stateRef = useRef({ layers, mode, removedNodes, selectedNode, compareValue });
   const routeRef = useRef(route);
+  const areaRef = useRef(area);
+  const drawingRef = useRef(drawing);
+  const mapClickRef = useRef(onMapClick);
   const [basemapWarning, setBasemapWarning] = useState(false);
   const [ready, setReady] = useState(false);
   const [mapFailed, setMapFailed] = useState(false);
 
   useEffect(() => { selectRef.current = onSelectNode; }, [onSelectNode]);
+  useEffect(() => { mapClickRef.current = onMapClick; }, [onMapClick]);
+  // Layout effect: the ref must be set before the drawing prompt paints, or a fast
+  // first click on the map would be taken as a selection.
+  useLayoutEffect(() => {
+    drawingRef.current = drawing;
+    const map = mapRef.current;
+    if (!map) return;
+    map.getCanvas().style.cursor = drawing ? "crosshair" : "";
+    // Corners are placed with quick clicks; don't let two of them zoom the map.
+    if (drawing) map.doubleClickZoom.disable();
+    else map.doubleClickZoom.enable();
+  }, [drawing]);
   useEffect(() => {
     stateRef.current = { layers, mode, removedNodes, selectedNode, compareValue };
   }, [compareValue, layers, mode, removedNodes, selectedNode]);
@@ -192,6 +214,28 @@ export default function NetworkMap({
           },
         });
         map.addSource("route", { type: "geojson", data: (routeRef.current ?? EMPTY_ROUTE) as never });
+        map.addSource("area", { type: "geojson", data: (areaRef.current ?? EMPTY_ROUTE) as never });
+        map.addLayer({
+          id: "area-fill",
+          type: "fill",
+          source: "area",
+          filter: ["==", ["get", "area"], "fill"],
+          paint: { "fill-color": "#2c84a6", "fill-opacity": 0.14 },
+        });
+        map.addLayer({
+          id: "area-outline",
+          type: "line",
+          source: "area",
+          filter: ["==", ["get", "area"], "outline"],
+          paint: { "line-color": "#2c84a6", "line-width": 2, "line-dasharray": [2, 1] },
+        });
+        map.addLayer({
+          id: "area-corners",
+          type: "circle",
+          source: "area",
+          filter: ["==", ["get", "area"], "corner"],
+          paint: { "circle-radius": 4, "circle-color": "#2c84a6", "circle-stroke-color": "#f4f0e6", "circle-stroke-width": 1.5 },
+        });
         map.addLayer({
           id: "route-baseline",
           type: "line",
@@ -269,11 +313,15 @@ export default function NetworkMap({
             "circle-stroke-width": 3,
           },
         });
-        map.on("mouseenter", "node-hit", () => { map.getCanvas().style.cursor = "pointer"; });
-        map.on("mouseleave", "node-hit", () => { map.getCanvas().style.cursor = ""; });
+        map.on("mouseenter", "node-hit", () => { if (!drawingRef.current) map.getCanvas().style.cursor = "pointer"; });
+        map.on("mouseleave", "node-hit", () => { if (!drawingRef.current) map.getCanvas().style.cursor = ""; });
         map.on("click", "node-hit", (event) => {
+          if (drawingRef.current) return;
           const nodeId = Number(event.features?.[0]?.properties?.node_id);
           if (Number.isInteger(nodeId)) selectRef.current(nodeId);
+        });
+        map.on("click", (event) => {
+          if (drawingRef.current) mapClickRef.current?.([event.lngLat.lng, event.lngLat.lat]);
         });
         const state = stateRef.current;
         map.setFilter("failed-roads", failedFilter(state.removedNodes));
@@ -300,6 +348,11 @@ export default function NetworkMap({
     const map = mapRef.current;
     (map?.getSource("network") as GeoJSONSource | undefined)?.setData(graph as never);
   }, [graph]);
+
+  useEffect(() => {
+    areaRef.current = area;
+    (mapRef.current?.getSource("area") as GeoJSONSource | undefined)?.setData((area ?? EMPTY_ROUTE) as never);
+  }, [area]);
 
   useEffect(() => {
     routeRef.current = route;

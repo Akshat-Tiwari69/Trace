@@ -25,7 +25,7 @@ import {
   type GeoJsonCollection,
   type SimulationResult,
 } from "@/lib/api";
-import { formatCoordinates, formatMetric, parseNodeIds, routeGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
+import { areaGeoJson, formatCoordinates, formatMetric, junctionsInPolygon, parseNodeIds, routeGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
 import type { WorkspaceMode } from "@/lib/types";
 
 const NetworkMap = dynamic(() => import("@/components/network-map"), {
@@ -63,6 +63,8 @@ export function ResilienceStudio({ source }: { source: StudioSource }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [areaRing, setAreaRing] = useState<[number, number][]>([]);
   const simulationRun = useRef(0);
 
   const runFor = useCallback(async (nodes: number[]) => {
@@ -154,10 +156,22 @@ export function ResilienceStudio({ source }: { source: StudioSource }) {
     setRemovedNodes((current) => [...new Set([...current, ...nodeIds])].sort((a, b) => a - b));
   }, []);
 
+  const addCorner = useCallback((point: [number, number]) => setAreaRing((ring) => [...ring, point]), []);
+  const areaInside = useMemo(
+    () => (summary ? junctionsInPolygon(summary.critical_nodes, areaRing) : []),
+    [areaRing, summary],
+  );
+  const areaShape = useMemo(() => (areaRing.length ? areaGeoJson(areaRing) : null), [areaRing]);
+  const stopDrawing = useCallback(() => {
+    setDrawing(false);
+    setAreaRing([]);
+  }, []);
+
   const changeMode = useCallback((next: WorkspaceMode) => {
     setMode(next);
+    if (next !== "stress" && next !== "compare") stopDrawing();
     if (next === "recover") void runFor(removedNodes);
-  }, [removedNodes, runFor]);
+  }, [removedNodes, runFor, stopDrawing]);
 
   useEffect(() => {
     const restore = () => {
@@ -242,6 +256,14 @@ export function ResilienceStudio({ source }: { source: StudioSource }) {
             onRun={() => void runFor(removedNodes)}
             onReset={resetScenario}
             onAddArea={addArea}
+            drawing={{
+              active: drawing,
+              corners: areaRing.length,
+              inside: areaInside,
+              onStart: () => { setAreaRing([]); setDrawing(true); },
+              onFinish: () => { addArea(areaInside); stopDrawing(); },
+              onCancel: stopDrawing,
+            }}
           />
           {mode === "compare" ? <CompareControl value={compareValue} onChange={setCompareValue} /> : null}
           <LayerToggles layers={layers} onChange={setLayers} />
@@ -278,6 +300,9 @@ export function ResilienceStudio({ source }: { source: StudioSource }) {
             onSelectNode={setSelectedNode}
             label={summary.label}
             route={route}
+            drawing={drawing}
+            area={areaShape}
+            onMapClick={addCorner}
           />
           <div className="map-legend" aria-label="Map legend">
             <span><i className="legend-road" /> Road network</span>

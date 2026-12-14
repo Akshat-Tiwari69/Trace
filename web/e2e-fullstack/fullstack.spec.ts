@@ -86,3 +86,28 @@ test("an area failure fails every junction in the radius and survives a reload",
   await page.reload();
   await expect(page.getByText(/% efficiency lost/)).toBeVisible({ timeout: 20_000 });
 });
+
+test("drawing an area on the map fails the junctions inside it", async ({ page }) => {
+  await page.goto(`/?city=${CITY}&mode=stress`);
+  await expect(page.getByText("Drawing the road network")).toBeHidden({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Draw an area on the map" }).click();
+  await expect(page.getByText("Click the map to place corners (0 of at least 3).")).toBeVisible();
+  // The drawing prompt grows the side rail, so let the page and map settle before
+  // clicking, as a person would.
+  await page.waitForTimeout(500);
+  const box = (await page.locator(".network-map").boundingBox())!;
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  // Wide enough to reach past the junction-free park at the centre of Connaught Place,
+  // and below the metric strip that overlays the top of the map.
+  for (const [dx, dy] of [[-110, -80], [110, -80], [110, 110], [-110, 110]]) {
+    await page.mouse.click(cx + dx, cy + dy);
+  }
+  const fail = page.getByRole("button", { name: /^Fail all \d+ inside$/ });
+  await expect(fail).toBeEnabled();
+  const count = Number((await fail.textContent())?.match(/\d+/)?.[0]);
+  expect(count).toBeGreaterThan(0);
+  await fail.click();
+  await expect(page.getByLabel("Failed junctions").getByRole("button", { name: /^J-\d+/ })).toHaveCount(count);
+  await expect(page.getByRole("button", { name: "Draw an area on the map" })).toBeVisible();
+});

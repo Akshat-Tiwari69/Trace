@@ -203,3 +203,36 @@ export function routeGeoJson(
   }
   return { type: "FeatureCollection", features };
 }
+
+// Junctions inside a drawn area (#176): ray casting on lon/lat, which is exact
+// enough at neighbourhood scale. ring is [lon, lat] corners, unclosed.
+export function junctionsInPolygon<T extends { node_id: number; x: number; y: number }>(
+  nodes: readonly T[],
+  ring: readonly (readonly [number, number])[],
+): number[] {
+  if (ring.length < 3) return [];
+  const inside = (x: number, y: number) => {
+    let result = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) result = !result;
+    }
+    return result;
+  };
+  return nodes.filter((node) => inside(node.x, node.y)).map((node) => node.node_id).sort((a, b) => a - b);
+}
+
+export function areaGeoJson(ring: readonly (readonly [number, number])[]) {
+  const closed = ring.length >= 3 ? [...ring, ring[0]] : [...ring];
+  return {
+    type: "FeatureCollection" as const,
+    features: ring.length
+      ? [
+          { type: "Feature" as const, geometry: { type: "LineString" as const, coordinates: closed.map((point) => [...point]) }, properties: { area: "outline" } },
+          ...ring.map((point) => ({ type: "Feature" as const, geometry: { type: "Point" as const, coordinates: [...point] }, properties: { area: "corner" } })),
+          ...(ring.length >= 3 ? [{ type: "Feature" as const, geometry: { type: "Polygon" as const, coordinates: [closed.map((point) => [...point])] }, properties: { area: "fill" } }] : []),
+        ]
+      : [],
+  };
+}

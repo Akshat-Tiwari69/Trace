@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clampResilience, criticalityCsv, formatCoordinates, formatMetric, groupAtlases, initialAnalysis, initialAoi, junctionsWithin, parseNodeIds, routeGeoJson, scenarioGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
+import { clampResilience, criticalityCsv, formatCoordinates, formatMetric, groupAtlases, initialAnalysis, initialAoi, junctionsInPolygon, junctionsWithin, parseNodeIds, routeGeoJson, scenarioGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
 
 describe("workspace model helpers", () => {
   it("never turns an empty or malformed URL list into junction 0", () => {
@@ -107,6 +107,15 @@ describe("atlas helpers", () => {
     expect(lines.features[1].geometry.coordinates).toEqual([[0, 0], [2, 0]]);
     expect(routeGeoJson(graph, { baseline_path: [1, 2, 3], rerouted_path: null }).features).toHaveLength(1);
     expect(routeGeoJson(graph, null).features).toHaveLength(0);
+  });
+
+  it("finds the junctions inside a drawn area", () => {
+    const node = (node_id: number, x: number, y: number) => ({ node_id, x, y });
+    const nodes = [node(1, 0.3, 0.6), node(2, 1.5, 0.5), node(3, 0.9, 0.2), node(4, 0.2, 0.9)];
+    // A triangle with corners (0,0), (1,0), (1,1): the lower-right half of the unit square.
+    expect(junctionsInPolygon(nodes, [[0, 0], [1, 0], [1, 1]])).toEqual([3]);
+    expect(junctionsInPolygon(nodes, [[0, 0], [1, 0], [1, 1], [0, 1]])).toEqual([1, 3, 4]);
+    expect(junctionsInPolygon(nodes, [[0, 0], [1, 0]])).toEqual([]);
   });
 
   it("formats the area centre", () => {

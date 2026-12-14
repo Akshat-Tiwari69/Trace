@@ -16,11 +16,13 @@ type Props = {
   onRun: () => void;
   onReset: () => void;
   onAddArea?: (nodeIds: number[]) => void;
+  /** Polygon drawing on the map (#176); omitted where the map can't draw. */
+  drawing?: { active: boolean; corners: number; inside: number[]; onStart: () => void; onFinish: () => void; onCancel: () => void };
 };
 
 const AREA_RADII_M = [100, 200, 300, 500];
 
-export function ScenarioPanel({ mode, selected, criticalNodes, removed, busy, simulation, stale, onToggleRemoved, onRun, onReset, onAddArea }: Props) {
+export function ScenarioPanel({ mode, selected, criticalNodes, removed, busy, simulation, stale, onToggleRemoved, onRun, onReset, onAddArea, drawing }: Props) {
   const [radiusM, setRadiusM] = useState(200);
   if (mode === "explore") {
     return (
@@ -91,6 +93,7 @@ export function ScenarioPanel({ mode, selected, criticalNodes, removed, busy, si
           onAdd={onAddArea}
         />
       ) : null}
+      {drawing ? <AreaDrawing {...drawing} removed={removed} /> : null}
       {removed.length > 0 && (
         <div className="failure-chips" aria-label="Failed junctions">
           {removed.map((nodeId) => (
@@ -149,5 +152,37 @@ function AreaFailure({ center, nodes, removed, radiusM, onRadius, onAdd }: AreaP
         Fail all {inside.length} within {radiusM} m
       </button>
     </fieldset>
+  );
+}
+
+type DrawingProps = NonNullable<Props["drawing"]> & { removed: number[] };
+
+// Freehand area failure (#176): click corners on the map, then fail every junction inside.
+function AreaDrawing({ active, corners, inside, removed, onStart, onFinish, onCancel }: DrawingProps) {
+  const total = new Set([...removed, ...inside]).size;
+  const tooMany = total > MAX_FAILED_JUNCTIONS;
+  if (!active) {
+    return (
+      <button type="button" className="button-secondary area-draw" onClick={onStart}>
+        Draw an area on the map
+      </button>
+    );
+  }
+  return (
+    <div className="area-draw-panel" role="status">
+      <p>
+        {corners < 3
+          ? `Click the map to place corners (${corners} of at least 3).`
+          : tooMany
+            ? `${inside.length} junctions inside; with the current set that is ${total}, over the limit of ${MAX_FAILED_JUNCTIONS}.`
+            : `${inside.length} junction${inside.length === 1 ? "" : "s"} inside. Keep clicking to refine.`}
+      </p>
+      <div className="scenario-actions">
+        <button type="button" className="button-secondary" disabled={corners < 3 || tooMany || !inside.length} onClick={onFinish}>
+          Fail all {inside.length} inside
+        </button>
+        <button type="button" className="button-secondary" onClick={onCancel}>Cancel drawing</button>
+      </div>
+    </div>
   );
 }
