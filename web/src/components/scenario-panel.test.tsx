@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { ScenarioPanel } from "@/components/scenario-panel";
@@ -86,5 +86,32 @@ describe("ScenarioPanel stress result", () => {
   it("flags a result that no longer matches the failure set", () => {
     render(<ScenarioPanel {...props} removed={[3, 7]} simulation={simulation} stale />);
     expect(screen.getByText(/failure set changed/i)).toBeInTheDocument();
+  });
+  it("fails every junction within the chosen radius of the selected one", () => {
+    const onAddArea = vi.fn();
+    const nodes = [
+      { node_id: 7, rank: 1, betweenness: .3, is_critical: true, is_articulation: false, x: 77.2, y: 28.6 },
+      { node_id: 3, rank: 2, betweenness: .2, is_critical: true, is_articulation: false, x: 77.2, y: 28.601 },
+      { node_id: 9, rank: 3, betweenness: .1, is_critical: false, is_articulation: false, x: 77.2, y: 28.61 },
+    ];
+    render(<ScenarioPanel
+      mode="stress"
+      selected={nodes[0]}
+      criticalNodes={nodes}
+      removed={[]}
+      busy={false}
+      simulation={null}
+      stale={false}
+      onToggleRemoved={vi.fn()}
+      onRun={vi.fn()}
+      onReset={vi.fn()}
+      onAddArea={onAddArea}
+    />);
+
+    expect(screen.getByText("2 junctions inside.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Fail all 2 within 200 m" }));
+    expect(onAddArea).toHaveBeenCalledWith([3, 7]);
+    fireEvent.change(screen.getByLabelText(/Radius around J-7/), { target: { value: "500" } });
+    expect(screen.getByText("Fail all 2 within 500 m")).toBeInTheDocument();
   });
 });

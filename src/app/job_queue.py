@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import logging
 import os
 import threading
 import time
@@ -27,6 +28,8 @@ import numpy as np
 
 from src.pipeline.p2_graph.graph_io import atomic_write
 
+log = logging.getLogger("trace.queue")
+
 # src/app/job_queue.py -> parents[2] is the fixed repository root.
 JOBS_DIR = Path(__file__).resolve().parents[2] / "data" / "outputs" / "upload_jobs"
 
@@ -35,6 +38,15 @@ JOBS_DIR = Path(__file__).resolve().parents[2] / "data" / "outputs" / "upload_jo
 # so ordering by it alone isn't stable. A simple incrementing counter is.
 LEASE_SECONDS = 30 * 60
 SEQUENCE_LOCK_STALE_SECONDS = 30.0
+
+# Retention: every job file is deleted this long after the job was created.
+# The upload dialog and the Methodology page state the same period.
+RETENTION_HOURS = 24
+# How often the worker sweeps expired jobs, even when no new uploads arrive.
+CLEANUP_INTERVAL_S = 10 * 60
+# Disk budget for the whole jobs directory; the API refuses new uploads (503)
+# once it is spent. Masks are deleted after analysis, so results dominate.
+MAX_JOBS_BYTES = int(os.environ.get("TRACE_UPLOAD_JOBS_MAX_MB", "512")) * 1024 * 1024
 
 
 def _now() -> str:
@@ -81,7 +93,7 @@ def _next_seq() -> int:
             except FileNotFoundError:
                 continue
             if time.monotonic() - wait_started > SEQUENCE_LOCK_STALE_SECONDS + 5:
-                raise RuntimeError("timed out acquiring persistent queue sequence lock")
+                raise RuntimeError("timed out acquiring persistent queue sequence lock") from None
             time.sleep(0.005)
     try:
         try:
@@ -121,21 +133,27 @@ def _save_mask(path: Path, mask: np.ndarray) -> None:
         np.save(f, mask)
 
 
-def submit(mask01: np.ndarray, resolution_m: float) -> str:
-    """Queue a mask for analysis; returns a job_id to poll via status()/result()."""
+def submit(mask01: np.ndarray, resolution_m: float, georef: dict | None = None) -> str:
+    """Queue a mask for analysis; returns a job_id to poll via status()/result().
+
+    ``georef`` (``{"crs", "transform"}``) comes with GeoTIFF uploads (#177)."""
     JOBS_DIR.mkdir(parents=True, exist_ok=True)
     job_id = uuid.uuid4().hex
     atomic_write(_mask_path(job_id), lambda tmp: _save_mask(tmp, np.asarray(mask01)))
-    _write_state(job_id, {
-        "job_id": job_id,
-        "status": "queued",
-        "seq": _next_seq(),
-        "created_utc": _now(),
-        "started_utc": None,
-        "finished_utc": None,
-        "error": None,
-        "resolution_m": float(resolution_m),
-    })
+    _write_state(
+        job_id,
+        {
+            "job_id": job_id,
+            "status": "queued",
+            "seq": _next_seq(),
+            "created_utc": _now(),
+            "started_utc": None,
+            "finished_utc": None,
+            "error": None,
+            "resolution_m": float(resolution_m),
+            "georef": georef,
+        },
+    )
     return job_id
 
 
@@ -180,7 +198,25 @@ def result(job_id: str) -> Any:
     return _load_result(_result_path(job_id))
 
 
-def cleanup(max_age_h: float = 24) -> int:
+def disk_usage() -> int:
+    """Bytes currently used by all job files."""
+    if not JOBS_DIR.is_dir():
+        return 0
+    total = 0
+    for path in JOBS_DIR.iterdir():
+        try:
+            total += path.stat().st_size
+        except FileNotFoundError:
+            continue  # raced with cleanup()
+    return total
+
+
+def over_budget() -> bool:
+    """Whether the jobs directory has used up its disk budget."""
+    return disk_usage() >= MAX_JOBS_BYTES
+
+
+def cleanup(max_age_h: float = RETENTION_HOURS) -> int:
     """Delete any job's files once older than ``max_age_h`` hours old.
 
     Simple age-based sweep (not status-aware): a job's whole file set — state,
@@ -197,8 +233,13 @@ def cleanup(max_age_h: float = 24) -> int:
             continue
         created = datetime.fromisoformat(state["created_utc"])
         if created < cutoff:
-            for path in (_state_path(job_id), _mask_path(job_id), _result_path(job_id),
-                         _legacy_result_path(job_id), _claim_path(job_id)):
+            for path in (
+                _state_path(job_id),
+                _mask_path(job_id),
+                _result_path(job_id),
+                _legacy_result_path(job_id),
+                _claim_path(job_id),
+            ):
                 path.unlink(missing_ok=True)
             removed += 1
     return removed
@@ -208,7 +249,8 @@ def _process_one() -> bool:
     """Pop the oldest queued job and run it through analyze_mask(). Returns
     whether a job was found and processed (False = queue was empty)."""
     queued = [
-        (job_id, state) for job_id in _iter_job_ids()
+        (job_id, state)
+        for job_id in _iter_job_ids()
         if (state := _try_read_state(job_id)) is not None and state["status"] == "queued"
     ]
     if not queued:
@@ -228,6 +270,7 @@ def _process_one() -> bool:
         state["status"] = "running"
         state["started_utc"] = _now()
         state["owner_pid"] = os.getpid()
+        state["owner"] = _process_identity(os.getpid())
         state["lease_expires_utc"] = (
             datetime.now(timezone.utc) + timedelta(seconds=LEASE_SECONDS)
         ).isoformat(timespec="seconds")
@@ -243,15 +286,20 @@ def _process_one() -> bool:
     try:
         with open(_mask_path(job_id), "rb") as f:
             mask = np.load(f, allow_pickle=False)
-        analysis_result = analyze_mask(mask, resolution_m=state["resolution_m"])
+        analysis_result = analyze_mask(
+            mask, resolution_m=state["resolution_m"], georef=state.get("georef")
+        )
     except Exception as exc:  # noqa: BLE001 — any failure (incl. AnalysisBusyError,
         # which shouldn't occur since this worker is the only app-path caller
         # of analyze_mask, but is recorded rather than killing the worker loop
         # if it somehow does) becomes a failed job, not a dead thread.
         state["status"] = "failed"
         state["finished_utc"] = _now()
+        # Raw text stays server-side; the API shows only the public code.
         state["error"] = str(exc)
+        state["error_code"] = getattr(exc, "public_code", "internal_error")
         _write_state(job_id, state)
+        _mask_path(job_id).unlink(missing_ok=True)
         _claim_path(job_id).unlink(missing_ok=True)
         return True
 
@@ -259,6 +307,8 @@ def _process_one() -> bool:
     state["status"] = "done"
     state["finished_utc"] = _now()
     _write_state(job_id, state)
+    # The mask (up to 16 MiB) is no longer needed once the result exists.
+    _mask_path(job_id).unlink(missing_ok=True)
     _claim_path(job_id).unlink(missing_ok=True)
     return True
 
@@ -306,9 +356,7 @@ def _load_result(path: Path) -> Any:
 
     payload = json.loads(path.read_text())
     if payload.get("schema_version") != 1:
-        raise RuntimeError(
-            f"unsupported upload result schema {payload.get('schema_version')!r}"
-        )
+        raise RuntimeError(f"unsupported upload result schema {payload.get('schema_version')!r}")
     table = payload["criticality"]
     criticality = pd.DataFrame(table["records"], columns=table["columns"])
     graph = nx.node_link_graph(payload["graph"], link="edges")
@@ -330,16 +378,56 @@ def _pid_alive(pid: int | None) -> bool:
     if os.name == "nt":
         import ctypes
 
-        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, int(pid))  # type: ignore[attr-defined]
         if not handle:
             return False
-        ctypes.windll.kernel32.CloseHandle(handle)
+        ctypes.windll.kernel32.CloseHandle(handle)  # type: ignore[attr-defined]
         return True
     try:
         os.kill(int(pid), 0)
         return True
     except (OSError, ValueError):
         return False
+
+
+def _boot_id() -> str | None:
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def _process_start_ticks(pid: int) -> str | None:
+    """Kernel start time of ``pid`` (field 22 of /proc/<pid>/stat), if known."""
+    try:
+        stat = Path(f"/proc/{int(pid)}/stat").read_text()
+    except (OSError, ValueError):
+        return None
+    # The command name (field 2) can contain spaces; fields after it are fixed.
+    return stat.rsplit(")", 1)[-1].split()[19]
+
+
+def _process_identity(pid: int) -> dict:
+    """Who owns a running job, in a form that survives PID reuse after a reboot."""
+    return {"pid": pid, "boot_id": _boot_id(), "start": _process_start_ticks(pid)}
+
+
+def _owner_alive(state: dict) -> bool:
+    """Whether the process that claimed a job is still the one running it.
+
+    A PID alone is not enough: after a reboot PIDs restart from low numbers, so
+    the old owner's PID can belong to an unrelated process (even this one). A
+    different boot ID or process start time means the owner is gone.
+    """
+    owner = state.get("owner")
+    if isinstance(owner, dict):
+        current = _process_identity(int(owner.get("pid") or 0))
+        if owner.get("boot_id") and current["boot_id"] and owner["boot_id"] != current["boot_id"]:
+            return False
+        if owner.get("start") and owner["start"] != current["start"]:
+            return False
+        return _pid_alive(owner.get("pid"))
+    return _pid_alive(state.get("owner_pid"))
 
 
 def _recover_stale_running() -> int:
@@ -355,16 +443,39 @@ def _recover_stale_running() -> int:
         state = _try_read_state(job_id)
         if state is None or state["status"] != "running":
             continue
-        if _pid_alive(state.get("owner_pid")):
+        if _owner_alive(state):
             continue
         _claim_path(job_id).unlink(missing_ok=True)
         state["status"] = "queued"
         state["started_utc"] = None
         state["owner_pid"] = None
+        state["owner"] = None
         state["lease_expires_utc"] = None
         _write_state(job_id, state)
         recovered += 1
     return recovered
+
+
+def _sweep() -> None:
+    """Periodic retention sweep; logs the directory size for operators."""
+    try:
+        removed = cleanup()
+        log.info(
+            "upload_jobs cleanup removed=%d bytes=%d budget=%d",
+            removed,
+            disk_usage(),
+            MAX_JOBS_BYTES,
+        )
+    except Exception:  # noqa: BLE001 - a failed sweep must not kill the worker
+        log.exception("upload_jobs cleanup failed")
+
+
+def worker_alive() -> bool:
+    """Whether this process's worker thread is running (for /healthz)."""
+    return any(
+        thread.name == "upload-analysis-worker" and thread.is_alive()
+        for thread in threading.enumerate()
+    )
 
 
 _worker_lock = threading.Lock()
@@ -376,7 +487,9 @@ def ensure_worker(poll_interval_s: float = 0.5) -> None:
 
     Recovers stale 'running' jobs first, then spawns a daemon thread looping
     _process_one(), sleeping briefly whenever the queue is empty so it doesn't
-    spin a CPU core the analysis pipeline also needs.
+    spin a CPU core the analysis pipeline also needs. The loop also deletes
+    expired jobs every ``CLEANUP_INTERVAL_S``, so retention holds even when
+    no new uploads arrive.
     """
     global _worker_started
     with _worker_lock:
@@ -385,7 +498,11 @@ def ensure_worker(poll_interval_s: float = 0.5) -> None:
         _recover_stale_running()
 
         def _loop() -> None:
+            last_cleanup = float("-inf")
             while True:
+                if time.monotonic() - last_cleanup >= CLEANUP_INTERVAL_S:
+                    last_cleanup = time.monotonic()
+                    _sweep()
                 if not _process_one():
                     time.sleep(poll_interval_s)
 

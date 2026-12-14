@@ -125,9 +125,11 @@ def test_untrusted_checkpoint_refuses_unrestricted_pickle(tmp_path):
     ckpt = tmp_path / "evil.pt"
     torch.save({"state_dict": {}, "meta": {}, "payload": _NotWeightsOnly()}, ckpt)
     with pytest.raises(ValueError, match="refused"):
-        load_checkpoint_blob(ckpt, allow_pickle=False)
+        load_checkpoint_blob(ckpt)                                  # safe by default (#167)
+    with pytest.raises(ValueError, match="refused"):
+        load_checkpoint(ckpt, encoder="mit_b0")
     with pytest.warns(UserWarning, match="legacy pickled checkpoint"):
-        assert "payload" in load_checkpoint_blob(ckpt)              # trusted default unchanged
+        assert "payload" in load_checkpoint_blob(ckpt, allow_pickle=True)  # explicit opt-in
 
 
 def test_checkpoint_roundtrip(tmp_path):
@@ -269,7 +271,7 @@ def test_load_checkpoint_blob_takes_safe_path_for_own_checkpoints(tmp_path):
     )
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        blob = load_checkpoint_blob(ck)
+        blob = load_checkpoint_blob(ck, allow_pickle=True)
     fallback_warnings = [w for w in caught if "legacy pickled checkpoint" in str(w.message)]
     assert not fallback_warnings
     assert blob["meta"]["encoder"] == "mit_b0"
@@ -289,7 +291,7 @@ def test_load_checkpoint_blob_falls_back_for_legacy_checkpoint(tmp_path):
     torch.save(blob_in, ck)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        blob = load_checkpoint_blob(ck)
+        blob = load_checkpoint_blob(ck, allow_pickle=True)
     fallback_warnings = [w for w in caught if "legacy pickled checkpoint" in str(w.message)]
     assert len(fallback_warnings) == 1
     assert blob["meta"]["encoder"] == "mit_b0"

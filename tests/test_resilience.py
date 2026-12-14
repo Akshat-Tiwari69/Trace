@@ -396,3 +396,56 @@ def test_benchmark_betweenness_tracks_exact_ranking():
     result = benchmark_betweenness(g, k=40)
     assert set(result) >= {"speedup", "spearman", "exact_s", "ksample_s"}
     assert result["spearman"] >= 0.8   # k-sample preserves the criticality ranking
+
+
+def _grid_with_pendant():
+    """7x7 unit grid plus a three-junction pendant hung off corner 0 via 100.
+
+    The grid centre (node 24) has the highest betweenness, but the grid has
+    detours around it; failing corner 0 cuts the pendant off and costs more."""
+    import networkx as nx
+
+    graph = nx.MultiGraph()
+    for i in range(7):
+        for j in range(7):
+            node = i * 7 + j
+            if j < 6:
+                graph.add_edge(node, node + 1, length_m=1.0)
+            if i < 6:
+                graph.add_edge(node, node + 7, length_m=1.0)
+    for u, v in ((0, 100), (100, 101), (100, 102)):
+        graph.add_edge(u, v, length_m=1.0)
+    return graph
+
+
+def test_worst_single_failure_is_not_the_top_betweenness_junction():
+    import networkx as nx
+
+    from src.pipeline.p3_analysis.resilience import resilience_index, worst_single_failure
+
+    graph = _grid_with_pendant()
+    betweenness = nx.betweenness_centrality(nx.Graph(graph), weight="length_m")
+    top = max(betweenness, key=betweenness.get)
+    worst = worst_single_failure(graph)
+    top_loss = 1 - resilience_index(graph, [top])["resilience_index"]
+    assert top == 24 and worst["node"] == 0
+    assert worst["exhaustive"] and worst["checked"] == graph.number_of_nodes()
+    assert worst["loss"] > top_loss
+    assert worst["loss"] == pytest.approx(1 - resilience_index(graph, [0])["resilience_index"])
+
+
+def test_bounded_worst_single_failure_checks_only_candidates():
+    from src.pipeline.p3_analysis.resilience import worst_single_failure
+
+    bounded = worst_single_failure(_grid_with_pendant(), candidates=[24, 25])
+    assert bounded["node"] in {24, 25} and bounded["checked"] == 2
+    assert not bounded["exhaustive"]
+
+
+def test_sampled_worst_single_failure_matches_the_simulator_policy():
+    from src.pipeline.p3_analysis.resilience import resilience_index, worst_single_failure
+
+    graph = _grid_with_pendant()
+    worst = worst_single_failure(graph, k=20, seed=7)
+    expected = resilience_index(graph, [worst["node"]], k=20, seed=7)["resilience_index"]
+    assert worst["resilience_index"] == pytest.approx(expected)

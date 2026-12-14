@@ -1,0 +1,114 @@
+name: Uptime
+
+# External monitoring for the public site (#175, OPS-1). A failing check opens
+# (or comments on) one issue labelled `outage`, which GitHub emails to the
+# owner; the next passing run closes it. Scheduled runs use the default branch.
+on:
+  schedule:
+    - cron: "*/5 * * * *"   # health + API
+    - cron: "17 6 * * *"    # daily synthetic simulation
+    - cron: "41 6 * * 1"    # weekly public upload through Modal
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "Also run the public test upload through Modal"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+env:
+  SITE: https://trace.tiwaribabu.in
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Health and API
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 2 --retry-delay 20 --max-time 20 "$SITE/healthz" | tee health.json
+          echo
+          python3 -c 'import json; h = json.load(open("health.json")); assert h["status"] == "ok" and h["worker_alive"] and h["modal_configured"], h'
+          curl -fsS --retry 2 --retry-delay 20 --max-time 20 "$SITE/api/v1/aois" \
+            | python3 -c 'import json, sys; assert len(json.load(sys.stdin)["aois"]) >= 13'
+          curl -fsS --max-time 20 "$SITE/" | grep -q '<html'
+
+      - name: Synthetic simulation
+        if: github.event.schedule == '17 6 * * *' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 60 -H 'content-type: application/json' \
+            -d '{"aoi": "delhi_cp_osm", "removed_node_ids": [207]}' \
+            "$SITE/api/v1/simulations" \
+            | python3 -c 'import json, sys; r = json.load(sys.stdin); assert 0 <= r["resilience_index"] <= 1, r'
+
+      - name: Public test upload through Modal
+        if: github.event.schedule == '41 6 * * 1' || inputs.upload
+        run: |
+          set -euo pipefail
+          # A synthetic 256x256 street grid (no real imagery), written with the
+          # standard library only.
+          python3 - <<'PY'
+          import struct, zlib
+          size = 256
+          rows = []
+          for y in range(size):
+              row = bytearray([0])
+              for x in range(size):
+                  road = (y % 64) < 6 or (x % 64) < 6
+                  row += bytes((70, 70, 70) if road else (60, 110, 60))
+              rows.append(bytes(row))
+          def chunk(kind, data):
+              return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+          png += chunk(b"IDAT", zlib.compress(b"".join(rows))) + chunk(b"IEND", b"")
+          open("grid.png", "wb").write(png)
+          PY
+          curl -fsS --max-time 400 -o queued.json \
+            -F 'image=@grid.png;type=image/png' -F 'resolution_m=0.5' \
+            -F 'confirm_external_processing=true' "$SITE/api/v1/analyses"
+          status_url="$(python3 -c 'import json; print(json.load(open("queued.json"))["status_url"])')"
+          for _ in $(seq 1 60); do
+            sleep 5
+            state="$(curl -fsS --max-time 20 "$SITE$status_url")"
+            status="$(printf '%s' "$state" | python3 -c 'import json, sys; print(json.load(sys.stdin)["status"])')"
+            case "$status" in
+              done) echo "upload ok"; exit 0 ;;
+              # The GPU path worked; the synthetic image just has no usable roads.
+              failed) printf '%s' "$state" | grep -q no_roads_found && exit 0; echo "$state"; exit 1 ;;
+            esac
+          done
+          echo "upload did not finish in 5 minutes"; exit 1
+
+      - name: Open or update the outage issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create outage --color B60205 --description "Uptime check failing" -R "$GITHUB_REPOSITORY" 2>/dev/null || true
+          number="$(gh issue list -R "$GITHUB_REPOSITORY" --label outage --state open --json number --jq '.[0].number')"
+          if [ -n "$number" ]; then
+            gh issue comment "$number" -R "$GITHUB_REPOSITORY" --body "Still failing: $RUN_URL"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --label outage \
+              --title "Outage: $SITE check failing" \
+              --body "An uptime check failed: $RUN_URL. See deploy/RUNBOOK.md."
+          fi
+
+      - name: Close the outage issue on recovery
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for number in $(gh issue list -R "$GITHUB_REPOSITORY" --label outage --state open --json number --jq '.[].number'); do
+            gh issue close "$number" -R "$GITHUB_REPOSITORY" --comment "Checks pass again: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          done

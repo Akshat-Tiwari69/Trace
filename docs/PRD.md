@@ -25,7 +25,7 @@ TRACE is a map-led route-resilience demonstrator that converts satellite imagery
 
 | ID | Requirement | Acceptance |
 |---|---|---|
-| FR1 | Load a committed sample AOI | Panaji metadata, graph, criticality, curve, and manifest load without GPU/checkpoint |
+| FR1 | Load the committed city atlases | Every OSM city atlas in `data/atlas/` (metadata, graph, criticality and curve) loads without GPU/checkpoint; the Panaji sample remains the batch/test fixture |
 | FR2 | Explore critical junctions | Map and semantic ranking select the same junction and expose rank/role |
 | FR3 | Run node-failure scenarios | API returns bounded RI, efficiency loss, component fractions, sampling disclosure, and route/disconnection evidence |
 | FR4 | Compare baseline/scenario | Same graph supports legible comparison without a duplicate payload |

@@ -101,18 +101,37 @@ def _git_commit() -> str | None:
 
 
 def atlas_stats(aoi: str, out_dir: Path) -> dict:
-    """Headline numbers for the picker, so listing cities never loads a graph."""
-    features = json.loads((out_dir / f"{aoi}_graph.geojson").read_text(encoding="utf-8"))["features"]
+    """Headline numbers for the picker, so listing cities never loads a graph.
+
+    ``worst_single_loss`` is the true worst single-junction failure, found by
+    failing every junction once with the same efficiency sampling the live
+    simulator uses (#163). It is not the top-betweenness junction's loss
+    (``top_ranked_loss``), which can understate the real single point of
+    failure by about 3x."""
+    from src.pipeline.p2_graph.graph_io import load_geojson_graph
+    from src.pipeline.p3_analysis.resilience import worst_single_failure
+
+    graph_path = out_dir / f"{aoi}_graph.geojson"
+    features = json.loads(graph_path.read_text(encoding="utf-8"))["features"]
     kinds = [feature["properties"].get("feature_type") for feature in features]
     with (out_dir / f"{aoi}_criticality.csv").open(newline="", encoding="utf-8") as handle:
         critical = sum(row["is_critical"].strip().lower() == "true" for row in csv.DictReader(handle))
     with (out_dir / f"{aoi}_resilience.csv").open(newline="", encoding="utf-8") as handle:
-        first = next(row for row in csv.DictReader(handle) if int(row["n_removed"]) == 1)
+        rows = list(csv.DictReader(handle))
+    first = next(row for row in rows if int(row["n_removed"]) == 1)
+    sampled = rows[0].get("efficiency_method") == "sampled"
+    worst = worst_single_failure(
+        load_geojson_graph(graph_path),
+        k=int(rows[0]["efficiency_k"]) if sampled else None,
+        seed=int(rows[0]["efficiency_seed"]) if sampled else 42,
+    )
     return {
         "node_count": kinds.count("node"),
         "edge_count": kinds.count("edge"),
         "critical_count": critical,
-        "worst_single_loss": round(1.0 - float(first["targeted_resilience_index"]), 6),
+        "worst_single_loss": round(worst["loss"], 6),
+        "worst_single_node": int(worst["node"]),
+        "top_ranked_loss": round(1.0 - float(first["targeted_resilience_index"]), 6),
     }
 
 
@@ -229,7 +248,19 @@ def main() -> None:
     p.add_argument("--checkpoint", type=Path, help="segmentation checkpoint (imagery)")
     p.add_argument("--release", help="release name recorded with the model (imagery)")
     p.add_argument("--device", default="cpu")
+    p.add_argument("--refresh-records", action="store_true",
+                   help="only recompute {aoi}_atlas.json stats for atlases already built")
     args = p.parse_args()
+    if args.refresh_records:
+        out_dir = PUBLIC_DIR if args.source == "osm" else PRIVATE_DIR
+        for area in args.area or sorted(AREAS):
+            aoi = f"{area}_{args.source}"
+            path = out_dir / f"{aoi}_atlas.json"
+            if path.exists():
+                record = json.loads(path.read_text(encoding="utf-8"))
+                write_record(aoi, out_dir, record)
+                print(f"{area}: refreshed {path.relative_to(ROOT)}", flush=True)
+        return
     if args.source == "imagery" and not (args.checkpoint and args.release):
         p.error("--source imagery needs --checkpoint and --release")
     for area in args.area or sorted(AREAS):

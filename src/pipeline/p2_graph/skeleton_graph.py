@@ -55,15 +55,15 @@ def ensure_metric_transform(transform, crs, width: int, height: int):
         return transform, crs
 
     cx, cy = width / 2.0, height / 2.0
-    sx, sy = transform * (cx, cy)
+    sx, sy = transform @ (cx, cy)
     lon, lat = Transformer.from_crs(source_crs, 4326, always_xy=True).transform(sx, sy)
     zone = max(1, min(60, int((lon + 180.0) // 6.0) + 1))
     metric_crs = CRS.from_epsg((32600 if lat >= 0 else 32700) + zone)
     project = Transformer.from_crs(source_crs, metric_crs, always_xy=True).transform
 
-    x0, y0 = project(*transform * (cx, cy))
-    xc, yc = project(*transform * (cx + 1.0, cy))
-    xr, yr = project(*transform * (cx, cy + 1.0))
+    x0, y0 = project(*transform @ (cx, cy))
+    xc, yc = project(*transform @ (cx + 1.0, cy))
+    xr, yr = project(*transform @ (cx, cy + 1.0))
     a, d = xc - x0, yc - y0
     b, e = xr - x0, yr - y0
     metric_transform = Affine(a, b, x0 - a * cx - b * cy,
@@ -170,7 +170,7 @@ def skeleton_to_graph(
     def pixel_to_metric(row: float, col: float) -> tuple[float, float]:
         """Pixel (row, col) → metric world (x, y), or scaled pixels if no grid."""
         if transform is not None:
-            x, y = transform * (col + 0.5, row + 0.5)  # affine takes (col, row)
+            x, y = transform @ (col + 0.5, row + 0.5)  # affine takes (col, row)
             return float(x), float(y)
         return col * resolution_m, row * resolution_m
 
@@ -283,7 +283,7 @@ def build_metric_to_pixel(transform: "Affine | None" = None, resolution_m: float
     """
     if transform is not None:
         def metric_to_pixel(x: float, y: float) -> tuple[float, float]:
-            col_half, row_half = ~transform * (x, y)  # inverse of transform * (col+.5, row+.5)
+            col_half, row_half = ~transform @ (x, y)  # inverse of transform @ (col+.5, row+.5)
             return row_half - 0.5, col_half - 0.5
     else:
         def metric_to_pixel(x: float, y: float) -> tuple[float, float]:

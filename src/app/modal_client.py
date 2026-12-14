@@ -14,8 +14,18 @@ import urllib.request
 
 MODAL_SEG_URL = os.environ.get("MODAL_SEG_URL")
 MAX_MODAL_RESPONSE_BYTES = 24 * 1024 * 1024
+# The shared key must only travel over TLS (tests add "http" for a local stand-in).
+_ALLOWED_SCHEMES = {"https"}
 _MAX_INFLIGHT = 2
 _semaphore = threading.BoundedSemaphore(_MAX_INFLIGHT)
+
+
+_last_threshold: float | None = None
+
+
+def last_threshold() -> float | None:
+    """Mask threshold the endpoint reported on its last successful call."""
+    return _last_threshold
 
 
 class EndpointBusyError(RuntimeError):
@@ -26,7 +36,7 @@ def post_once(body: bytes) -> dict:
     """Send one authenticated request and parse its JSON response."""
     parsed = urllib.parse.urlsplit(MODAL_SEG_URL or "")
     if (
-        parsed.scheme != "https"
+        parsed.scheme not in _ALLOWED_SCHEMES
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
@@ -36,7 +46,7 @@ def post_once(body: bytes) -> dict:
     if not key:
         raise RuntimeError("MODAL_SEG_KEY is not configured")
     req = urllib.request.Request(
-        MODAL_SEG_URL,
+        MODAL_SEG_URL or "",
         data=body,
         headers={
             "Content-Type": "application/json",
@@ -60,9 +70,16 @@ def post_once(body: bytes) -> dict:
 
 
 def _is_retryable(error: Exception) -> bool:
+    """Retry only transient transport failures, never a timeout (#183).
+
+    A request that timed out (client side, or Modal's own 120 s limit as a 504)
+    will usually time out again: retrying it would hold a paid GPU for minutes
+    for one deterministic slow image."""
     if isinstance(error, urllib.error.HTTPError):
-        return error.code >= 500
-    return isinstance(error, urllib.error.URLError)
+        return error.code in {500, 502, 503}
+    if isinstance(error, urllib.error.URLError):
+        return not isinstance(error.reason, TimeoutError)
+    return False
 
 
 def call(image_bytes: bytes, retries: int = 2) -> tuple[bytes, float | None]:
@@ -93,4 +110,8 @@ def call(image_bytes: bytes, retries: int = 2) -> tuple[bytes, float | None]:
         raise RuntimeError("endpoint returned an undecodable mask") from error
     if not mask_png:
         raise RuntimeError("endpoint returned an empty mask")
-    return mask_png, output.get("threshold")
+    global _last_threshold
+    threshold = output.get("threshold")
+    if isinstance(threshold, (int, float)):
+        _last_threshold = float(threshold)
+    return mask_png, threshold

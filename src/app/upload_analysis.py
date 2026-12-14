@@ -15,6 +15,7 @@ placement.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 import threading
 
 import networkx as nx
@@ -39,9 +40,31 @@ _analysis_semaphore = threading.BoundedSemaphore(_ANALYSIS_MAX_INFLIGHT)
 # skeletonize/betweenness pass instead.
 MAX_MASK_PIXELS = 4096 * 4096
 
+# Bounded worst-single-failure search for uploads: these many top junctions by
+# betweenness plus these many top cut vertices (articulation points).
+WORST_CANDIDATES_BY_BETWEENNESS = 20
+WORST_CANDIDATES_CUT_VERTICES = 20
+
 
 class AnalysisBusyError(RuntimeError):
     """Raised when another upload analysis is already running on this box."""
+
+
+class AnalysisInputError(ValueError):
+    """A safe, user-facing reason the uploaded image can't be analysed.
+
+    ``public_code`` is one of the fixed failure codes the API shows to users.
+    """
+
+    public_code = "internal_error"
+
+
+class NoRoadsFoundError(AnalysisInputError):
+    public_code = "no_roads_found"
+
+
+class ImageTooLargeError(AnalysisInputError):
+    public_code = "image_too_large"
 
 
 @dataclass
@@ -49,9 +72,9 @@ class AnalysisResult:
     """Everything the dashboard needs to present an uploaded network's analysis."""
 
     graph: nx.MultiGraph  # skeleton_to_graph builds a MultiGraph (parallel branches, A37)
-    criticality: pd.DataFrame            # node_id, betweenness, rank, is_critical, is_articulation, x, y
-    resilience_index: float              # RI after losing the #1 chokepoint (worst single failure)
-    top_node: int | None                 # the #1 critical junction (None for a trivial graph)
+    criticality: pd.DataFrame  # node_id, betweenness, rank, is_critical, is_articulation, x, y
+    resilience_index: float  # RI after the worst single junction failure found
+    top_node: int | None  # the #1 critical junction (None for a trivial graph)
     n_nodes: int
     n_edges: int
     resolution_m: float
@@ -62,6 +85,7 @@ def analyze_mask(
     mask01: np.ndarray,
     resolution_m: float = 0.5,
     critical_fraction: float = 0.10,
+    georef: dict | None = None,
 ) -> AnalysisResult:
     """Run mask → skeleton → heal → simplify → criticality → resilience, in memory.
 
@@ -74,10 +98,14 @@ def analyze_mask(
     work runs). Raises ``AnalysisBusyError`` when another analysis is already
     running on this box (A36 concurrency guard) — checked after the
     size guard so an oversized mask is rejected without taking the slot.
+
+    With a GeoTIFF's ``georef`` (``{"crs": "EPSG:…", "transform": [a, b, c, d, e, f]}``,
+    #177) the graph is built in metres in a local UTM zone, so ``resolution_m`` is
+    the true pixel size, and is then reprojected to WGS84 lon/lat for the map.
     """
     mask01 = np.asarray(mask01)
     if mask01.size > MAX_MASK_PIXELS:
-        raise ValueError(
+        raise ImageTooLargeError(
             f"That image is {mask01.size / 1e6:.1f} MP — larger than the "
             f"{MAX_MASK_PIXELS / 1e6:.0f} MP limit for in-app analysis. Crop or "
             "downscale it and try again."
@@ -85,8 +113,7 @@ def analyze_mask(
 
     if not _analysis_semaphore.acquire(blocking=False):
         raise AnalysisBusyError(
-            "Another analysis is running on this box right now — please retry "
-            "in a moment."
+            "Another analysis is running on this box right now — please retry in a moment."
         )
     try:
         from src.pipeline.p2_graph.config import GraphConfig
@@ -98,18 +125,31 @@ def analyze_mask(
         )
         from src.pipeline.p3_analysis.resilience import (
             efficiency_sampling_policy,
-            resilience_index,
+            worst_single_failure,
         )
 
         binary = (mask01 > 0).astype(np.uint8)
+        transform = metric_crs = None
+        if georef:
+            from affine import Affine
+
+            from src.pipeline.p2_graph.skeleton_graph import ensure_metric_transform
+
+            height, width = binary.shape[:2]
+            transform, metric_crs = ensure_metric_transform(
+                Affine(*georef["transform"]), georef["crs"], width, height
+            )
+            resolution_m = math.sqrt(abs(transform.a * transform.e - transform.b * transform.d))
         graph_cfg = GraphConfig(
-            "upload", resolution_m=resolution_m, min_edge_len_m=resolution_m,
+            "upload",
+            resolution_m=resolution_m,
+            min_edge_len_m=resolution_m,
             min_corridor_support=0.0,
         )
-        graph, _heal, _, _, _ = construct_graph(binary, graph_cfg)
+        graph, _heal, _, _, _ = construct_graph(binary, graph_cfg, transform=transform)
 
         if graph.number_of_nodes() < 2 or graph.number_of_edges() < 1:
-            raise ValueError(
+            raise NoRoadsFoundError(
                 "the extracted mask has essentially no road network — try a clearer "
                 "or better-resolution capture (~0.5 m/pixel neighbourhood zoom)."
             )
@@ -119,20 +159,39 @@ def analyze_mask(
         rows = rank_table(graph, bc)
         criticality = pd.DataFrame(rows)
 
-        # Headline number: how much routing efficiency the worst single junction
-        # loss costs — the product's core "resilience" statement for the
-        # uploaded network.
+        # Headline number: the worst single-junction failure (#163). The
+        # top-betweenness junction is often not it: a cut vertex can cost far
+        # more. Checking every junction is too slow for the shared CPU queue, so
+        # check the top junctions by betweenness plus the top cut vertices.
         efficiency_policy = efficiency_sampling_policy(graph)
         top_node = int(criticality.iloc[0]["node_id"]) if not criticality.empty else None
+        worst = None
         if top_node is not None:
-            metrics = resilience_index(
-                graph, [top_node], k=efficiency_policy["k"],
+            ranked = criticality.sort_values("rank")
+            cut = (
+                ranked[ranked["is_articulation"].astype(bool)]
+                if "is_articulation" in ranked
+                else ranked.iloc[:0]
+            )
+            candidates = {int(n) for n in ranked["node_id"].head(WORST_CANDIDATES_BY_BETWEENNESS)}
+            candidates |= {int(n) for n in cut["node_id"].head(WORST_CANDIDATES_CUT_VERTICES)}
+            worst = worst_single_failure(
+                graph,
+                sorted(candidates),
+                k=efficiency_policy["k"],
                 seed=efficiency_policy["seed"],
             )
-            ri = metrics["resilience_index"]
-        else:
-            ri = 1.0
-        ri = float(max(0.0, min(1.0, ri)))
+        ri = float(max(0.0, min(1.0, worst["resilience_index"] if worst else 1.0)))
+
+        georeferenced = metric_crs is not None
+        if georeferenced:
+            from src.pipeline.p2_graph.skeleton_graph import reproject_graph_to_wgs84
+
+            # Lengths stay the metric routing weights; only display positions move.
+            reproject_graph_to_wgs84(graph, metric_crs)
+            positions = {node: (data["x"], data["y"]) for node, data in graph.nodes(data=True)}
+            criticality["x"] = [positions[int(node)][0] for node in criticality["node_id"]]
+            criticality["y"] = [positions[int(node)][1] for node in criticality["node_id"]]
 
         return AnalysisResult(
             graph=graph,
@@ -143,13 +202,20 @@ def analyze_mask(
             n_edges=graph.number_of_edges(),
             resolution_m=resolution_m,
             summary={
-                "critical_junctions": int(criticality["is_critical"].sum()) if not criticality.empty else 0,
+                "critical_junctions": int(criticality["is_critical"].sum())
+                if not criticality.empty
+                else 0,
                 "articulation_points": int(criticality["is_articulation"].sum())
-                if "is_articulation" in criticality else 0,
-                "worst_junction": top_node,
+                if "is_articulation" in criticality
+                else 0,
+                "worst_junction": int(worst["node"]) if worst else None,
+                "worst_junctions_checked": worst["checked"] if worst else 0,
                 "efficiency_method": efficiency_policy["method"],
                 "efficiency_k": efficiency_policy["k"],
                 "efficiency_seed": efficiency_policy["seed"],
+                "georeferenced": georeferenced,
+                "coordinate_system": "EPSG:4326" if georeferenced else "image-space metres",
+                "source_crs": georef["crs"] if georef else None,
             },
         )
     finally:

@@ -23,7 +23,6 @@ import argparse
 import json
 from pathlib import Path
 
-import numpy as np
 
 from src.pipeline.p1_segment.osm_mask import (
     MaskConfig,

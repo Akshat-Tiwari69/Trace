@@ -405,7 +405,7 @@ def load_boundary(path: Path, osm_query: str | None = None):
         ox.geocode_to_gdf(osm_query)[["geometry"]].to_file(path, driver="GPKG")
     gdf = gpd.read_file(path)
     crs = gdf.estimate_utm_crs().to_string()
-    return gdf.to_crs(crs).geometry.unary_union, crs
+    return gdf.to_crs(crs).geometry.union_all(), crs
 
 
 def main() -> None:

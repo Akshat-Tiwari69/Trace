@@ -15,6 +15,9 @@ import threading
 import time
 import urllib.error
 from collections import defaultdict, deque
+import ipaddress
+import shutil
+import subprocess
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,8 +29,10 @@ from pydantic import BaseModel, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.staticfiles import StaticFiles
 
-from src.app import job_queue, modal_client
+from src.app import geotiff, job_queue, modal_client, usage
 from src.app.service import (
+    analysis_atlas,
+    atlas_registry,
     analysis_graph_geojson,
     analysis_payload,
     aoi_summary,
@@ -46,8 +51,24 @@ JOB_ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 IMAGE_FORMATS = {
     "image/png": ("PNG", {".png"}),
     "image/jpeg": ("JPEG", {".jpg", ".jpeg"}),
+    "image/tiff": ("TIFF", {".tif", ".tiff"}),
 }
 log = logging.getLogger("trace.api")
+ROOT = Path(__file__).resolve().parents[2]
+# Written by deploy/update.sh for each release; read once at startup.
+RELEASE_FILE = Path(os.getenv("TRACE_RELEASE_FILE", ROOT / "data" / "outputs" / "release.json"))
+
+# Fixed public failure codes for upload analyses. Raw exception text stays in
+# the server-side job file; users only ever see these messages.
+FAILURE_MESSAGES = {
+    "no_roads_found": (
+        "No road network was found in this image. Try a clearer capture at a "
+        "closer zoom, about 0.5 m per pixel (a neighbourhood, not a whole city)."
+    ),
+    "image_too_large": "This image is too large to analyse. Crop or downscale it below 4096×4096 pixels.",
+    "analysis_timeout": "The analysis took too long. Try a smaller image or crop.",
+    "internal_error": "Analysis failed. Try another image.",
+}
 
 
 class SimulationRequest(BaseModel):
@@ -91,12 +112,28 @@ class _RateLimiter:
             return True
 
 
-def _security_headers() -> dict[str, str]:
+def _script_sources(static_dir: Path | None) -> str:
+    """``script-src`` for the CSP: 'self' plus the SHA-256 of every inline
+    script in the static export (web/scripts/csp-hashes.mjs writes them at build
+    time), so 'unsafe-inline' is never needed (#184). An export built before the
+    hash file existed keeps the old policy rather than breaking the site."""
+    if static_dir is None:
+        return "'self'"
+    try:
+        hashes = json.loads((static_dir / "csp-hashes.json").read_text(encoding="utf-8"))
+        allowed = [h for h in hashes["script-src"] if re.fullmatch(r"'sha256-[A-Za-z0-9+/=]+'", h)]
+    except (OSError, ValueError, KeyError, TypeError):
+        log.warning("csp-hashes.json missing or invalid; falling back to 'unsafe-inline'")
+        return "'self' 'unsafe-inline'"
+    return " ".join(["'self'", *allowed])
+
+
+def _security_headers(script_src: str = "'self'") -> dict[str, str]:
     return {
         "Content-Security-Policy": (
             "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; "
-            "object-src 'none'; script-src 'self' 'unsafe-inline'; "
-            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; "
+            f"object-src 'none'; script-src {script_src}; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
             "font-src 'self'; worker-src 'self' blob:; "
             "connect-src 'self' https://tiles.openfreemap.org https://*.openfreemap.org"
         ),
@@ -108,16 +145,101 @@ def _security_headers() -> dict[str, str]:
     }
 
 
+def _etag_matches(header: str | None, etag: str) -> bool:
+    """RFC 9110 weak comparison: accept ``W/`` and comma-separated lists, which
+    proxies such as Caddy's ``encode`` produce when they rewrite an ETag."""
+    if not header:
+        return False
+    bare = etag.removeprefix("W/")
+    for candidate in header.split(","):
+        candidate = candidate.strip()
+        if candidate == "*" or candidate.removeprefix("W/") == bare:
+            return True
+        # Caddy's encoder suffixes the tag, e.g. "abc-gzip".
+        if candidate.removeprefix("W/").replace("-gzip", "").replace("-zstd", "") == bare:
+            return True
+    return False
+
+
 def _client_key(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    """Rate-limit key: the IPv4 address, or the /64 prefix for IPv6.
+
+    One IPv6 client controls at least a /64, so keying by full address would let
+    it rotate addresses and sidestep every per-client limit."""
+    host = request.client.host if request.client else "unknown"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.IPv6Network((address, 64), strict=False))
+    return host
 
 
-def _validate_image(upload: UploadFile) -> tuple[bytes, tuple[int, int]]:
+def _failure(state: dict) -> dict:
+    code = state.get("error_code")
+    if code not in FAILURE_MESSAGES:
+        code = "internal_error"
+    return {"code": code, "message": FAILURE_MESSAGES[code]}
+
+
+def _model_info() -> dict:
+    """The deployed segmentation model, read from deploy/modal_app.py (the one
+    place it is pinned) without importing Modal."""
+    import ast
+
+    constants: dict[str, str] = {}
+    try:
+        tree = ast.parse((ROOT / "deploy" / "modal_app.py").read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return {"release": None, "sha256": None}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and target.id in {"MODEL_URL", "MODEL_SHA256"}:
+                try:
+                    constants[target.id] = ast.literal_eval(node.value)
+                except ValueError:
+                    continue
+    url = constants.get("MODEL_URL", "")
+    release = url.rstrip("/").split("/")[-2] if url.count("/") >= 2 else None
+    return {"release": release, "sha256": constants.get("MODEL_SHA256")}
+
+
+def _app_release() -> dict:
+    """Commit and tag of the running app: the release file update.sh writes,
+    falling back to git for local runs."""
+    try:
+        value = json.loads(RELEASE_FILE.read_text(encoding="utf-8"))
+        if isinstance(value, dict):
+            return {key: value.get(key) for key in ("commit", "tag", "deployed_utc")}
+    except (OSError, ValueError):
+        pass
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        commit = None
+    return {"commit": commit or None, "tag": None, "deployed_utc": None}
+
+
+def _validate_image(
+    upload: UploadFile,
+) -> tuple[bytes, tuple[int, int], geotiff.Georef | None]:
+    """Return the bytes to segment, the pixel size, and a GeoTIFF's georeference."""
     content_type = (upload.content_type or "").lower()
     expected = IMAGE_FORMATS.get(content_type)
     suffix = Path(upload.filename or "").suffix.lower()
     if expected is None or suffix not in expected[1]:
-        raise HTTPException(status_code=422, detail="Upload a PNG or JPEG image")
+        raise HTTPException(status_code=422, detail="Upload a PNG, JPEG or GeoTIFF image")
 
     content = upload.file.read(MAX_UPLOAD_BYTES + 1)
     if len(content) > MAX_UPLOAD_BYTES:
@@ -138,12 +260,20 @@ def _validate_image(upload: UploadFile) -> tuple[bytes, tuple[int, int]]:
                     status_code=422,
                     detail="Image exceeds the 4096×4096 pixel limit",
                 )
+            if image.format == "TIFF":
+                # Pixel limits are checked above, before any pixel is decoded.
+                georef = geotiff.read_georef(image, width, height)
+                return geotiff.to_png(image), (width, height), georef
             image.verify()
     except HTTPException:
         raise
+    except geotiff.GeoTiffError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail="Upload a valid PNG or JPEG image") from exc
-    return content, (width, height)
+        raise HTTPException(
+            status_code=422, detail="Upload a valid PNG, JPEG or GeoTIFF image"
+        ) from exc
+    return content, (width, height), None
 
 
 def _decode_mask(mask_png: bytes, expected_size: tuple[int, int]) -> np.ndarray:
@@ -180,7 +310,8 @@ def _status_payload(job_id: str, state: dict) -> dict:
         "created_utc": state.get("created_utc"),
         "started_utc": state.get("started_utc"),
         "finished_utc": state.get("finished_utc"),
-        "error": "Analysis failed. Try another image." if status == "failed" else None,
+        "error": _failure(state)["message"] if status == "failed" else None,
+        "error_code": _failure(state)["code"] if status == "failed" else None,
         "result_url": f"/api/v1/analyses/{job_id}/result",
     }
 
@@ -194,8 +325,9 @@ def _finished_result(job_id: str):
             headers={"Retry-After": "2"},
         )
     if state.get("status") == "failed":
-        log.warning("analysis failed job_id=%s", job_id)
-        raise HTTPException(status_code=422, detail="Analysis failed. Try another image.")
+        failure = _failure(state)
+        log.warning("analysis failed job_id=%s code=%s", job_id, failure["code"])
+        raise HTTPException(status_code=422, detail=failure["message"])
     if state.get("status") != "done":
         raise HTTPException(status_code=503, detail="Analysis state is unavailable")
     try:
@@ -219,8 +351,10 @@ def create_app(
             job_queue.ensure_worker()
         yield
 
+    release = {**_app_release(), "model": _model_info()}
+
     app = FastAPI(
-        title="Route Resilience API",
+        title="TRACE — Route Resilience API",
         version="1.0.0",
         docs_url=None,
         redoc_url=None,
@@ -238,9 +372,7 @@ def create_app(
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
     app.add_middleware(GZipMiddleware, minimum_size=1024)
     development_origins = [
-        origin.strip()
-        for origin in os.getenv("TRACE_DEV_ORIGINS", "").split(",")
-        if origin.strip()
+        origin.strip() for origin in os.getenv("TRACE_DEV_ORIGINS", "").split(",") if origin.strip()
     ]
     if development_origins:
         app.add_middleware(
@@ -250,6 +382,21 @@ def create_app(
             allow_methods=["GET", "POST"],
             allow_headers=["content-type", "if-none-match"],
         )
+
+    static_dir = Path(web_out or os.environ.get("TRACE_WEB_OUT", "web/out"))
+    serve_static = (static_dir / "index.html").is_file()
+    # web/out is a symlink that deploys switch to a new export after the restart
+    # (deploy/update.sh), so re-read the hashes whenever it points elsewhere.
+    csp_cache: dict[str, dict[str, str]] = {}
+
+    def security_headers() -> dict[str, str]:
+        key = os.path.realpath(static_dir) if serve_static else ""
+        if key not in csp_cache:
+            csp_cache.clear()
+            csp_cache[key] = _security_headers(
+                _script_sources(static_dir if serve_static else None)
+            )
+        return csp_cache[key]
 
     limiter = _RateLimiter()
     upload_limiter = _RateLimiter(limit=6, window_seconds=60)
@@ -261,10 +408,10 @@ def create_app(
             return JSONResponse(
                 {"detail": "Too many requests"},
                 status_code=429,
-                headers={"Retry-After": "60", **_security_headers()},
+                headers={"Retry-After": "60", **security_headers()},
             )
         response = await call_next(request)
-        response.headers.update(_security_headers())
+        response.headers.update(security_headers())
         if request.url.path.startswith("/api/v1/analyses"):
             response.headers["Cache-Control"] = "no-store"
         elif request.url.path.startswith("/_next/static/"):
@@ -276,8 +423,42 @@ def create_app(
         return response
 
     @app.get("/healthz")
-    def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health(response: Response) -> dict:
+        # Cheap and non-sensitive: enough for an external monitor to tell a
+        # dead worker, a full disk or a missing Modal configuration apart.
+        disk = shutil.disk_usage(ROOT)
+        worker_ok = job_queue.worker_alive() or not start_worker
+        if not worker_ok:
+            response.status_code = 503  # a dead queue worker must page someone
+        return {
+            "status": "ok" if worker_ok else "degraded",
+            "worker_alive": job_queue.worker_alive(),
+            "queue_depth": job_queue.pending_count(),
+            "disk_free_mb": disk.free // (1024 * 1024),
+            "upload_jobs_mb": job_queue.disk_usage() // (1024 * 1024),
+            "modal_configured": bool(
+                modal_client.MODAL_SEG_URL and os.environ.get("MODAL_SEG_KEY")
+            ),
+            "commit": release["commit"],
+        }
+
+    @app.get("/api/v1/version")
+    def version(response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-cache"
+        atlases = [
+            {"aoi": aoi, "graph_sha256": record.get("graph_sha256")}
+            for aoi, (_, record) in sorted(atlas_registry().items())
+        ]
+        return {
+            **release,
+            "model": {**release["model"], "threshold": modal_client.last_threshold()},
+            "atlas_count": len(atlases),
+            "atlases": atlases,
+        }
+
+    @app.get("/api/v1/usage")
+    def get_usage() -> dict:
+        return usage.today()
 
     @app.get("/api/v1/aois")
     def get_aois(response: Response) -> dict:
@@ -299,8 +480,14 @@ def create_app(
             dataset = load_dataset(aoi)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Area not found") from exc
-        headers = {"ETag": dataset.graph_etag, "Cache-Control": ARTIFACT_CACHE}
-        if request.headers.get("if-none-match") == dataset.graph_etag:
+        # Only a URL that names the current content version may be cached as
+        # immutable; anything else revalidates (a cheap 304 via the ETag).
+        versioned = request.query_params.get("v") == dataset.graph_version
+        headers = {
+            "ETag": dataset.graph_etag,
+            "Cache-Control": ARTIFACT_CACHE if versioned else "no-cache",
+        }
+        if _etag_matches(request.headers.get("if-none-match"), dataset.graph_etag):
             return Response(status_code=304, headers=headers)
         return Response(
             content=dataset.graph_bytes,
@@ -341,18 +528,37 @@ def create_app(
                 detail="Upload rate limit exceeded",
                 headers={"Retry-After": "60"},
             )
-        source, size = _validate_image(image)
+        source, size, georef = _validate_image(image)
         if not modal_client.MODAL_SEG_URL or not os.environ.get("MODAL_SEG_KEY"):
             raise HTTPException(status_code=503, detail="Image analysis is not configured")
         job_queue.cleanup()
         if job_queue.pending_count() >= 8:
+            usage.record("rejected_queue")
             raise HTTPException(
                 status_code=503,
                 detail="Image analysis queue is full. Try again later.",
                 headers={"Retry-After": "60"},
             )
+        if job_queue.over_budget():
+            usage.record("rejected_disk")
+            log.warning("upload_jobs disk budget spent bytes=%d", job_queue.disk_usage())
+            raise HTTPException(
+                status_code=503,
+                detail="Image analysis storage is full. Try again later.",
+                headers={"Retry-After": "600"},
+            )
+        try:
+            usage.reserve_upload()
+        except usage.BudgetExceededError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Daily analysis limit reached. Try again tomorrow.",
+                headers={"Retry-After": "3600"},
+            ) from exc
+        usage.record("modal_calls")
         try:
             mask_png, threshold = modal_client.call(source)
+            usage.record("modal_ok")
         except modal_client.EndpointBusyError as exc:
             raise HTTPException(
                 status_code=503,
@@ -360,13 +566,18 @@ def create_app(
                 headers={"Retry-After": "10"},
             ) from exc
         except TimeoutError as exc:
-            raise HTTPException(status_code=504, detail="Image analysis timed out") from exc
+            usage.record("modal_failed")
+            raise HTTPException(
+                status_code=504, detail=FAILURE_MESSAGES["analysis_timeout"]
+            ) from exc
         except urllib.error.URLError as exc:
+            usage.record("modal_failed")
             raise HTTPException(
                 status_code=503,
                 detail="Image analysis is temporarily unavailable",
             ) from exc
         except Exception as exc:  # noqa: BLE001 - upstream details stay server-side
+            usage.record("modal_failed")
             log.exception("Modal segmentation failed")
             raise HTTPException(status_code=502, detail="Image analysis failed") from exc
 
@@ -384,7 +595,11 @@ def create_app(
                     status_code=502,
                     detail="Segmentation service returned invalid metadata",
                 )
-        job_id = job_queue.submit(mask, resolution_m=resolution_m)
+        job_id = job_queue.submit(
+            mask,
+            resolution_m=resolution_m,
+            georef=georef.as_json() if georef else None,
+        )
         position = job_queue.position(job_id)
         base = f"/api/v1/analyses/{job_id}"
         payload = {
@@ -395,6 +610,7 @@ def create_app(
             "status_url": base,
             "result_url": f"{base}/result",
             "threshold": threshold,
+            "georeferenced": georef is not None,
         }
         return JSONResponse(
             payload,
@@ -425,19 +641,34 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @app.get("/api/v1/analyses/{job_id}/atlas")
+    def get_analysis_atlas(job_id: str) -> dict:
+        model = release["model"]
+        try:
+            return analysis_atlas(
+                _finished_result(job_id),
+                job_id,
+                {
+                    "release": model.get("release"),
+                    "checkpoint": None,
+                    "sha256": model.get("sha256"),
+                },
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=404, detail="This analysis has no map position"
+            ) from exc
+
     @app.get("/api/v1/analyses/{job_id}/graph")
     def get_analysis_graph(job_id: str) -> Response:
         payload = analysis_graph_geojson(_finished_result(job_id))
         return Response(
             json.dumps(payload, separators=(",", ":")),
             media_type="application/geo+json",
-            headers={
-                "Content-Disposition": f'attachment; filename="analysis-{job_id}.geojson"'
-            },
+            headers={"Content-Disposition": f'attachment; filename="analysis-{job_id}.geojson"'},
         )
 
-    static_dir = Path(web_out or os.getenv("TRACE_WEB_OUT", "web/out"))
-    if (static_dir / "index.html").is_file():
+    if serve_static:
         # The map's module worker is .mjs, which some platform registries don't know.
         mimetypes.add_type("text/javascript", ".mjs")
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="web")

@@ -1,0 +1,30 @@
+name: Bug report
+description: Something on the site, the API or the pipeline does not work as expected.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The page or command, the city or scenario URL, and the steps.
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: Release
+      description: The release line under the map rail (or `/api/v1/version`), or the commit you ran locally.
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and device
+  - type: markdown
+    attributes:
+      value: "Security problem? Please report it privately instead; see SECURITY.md."

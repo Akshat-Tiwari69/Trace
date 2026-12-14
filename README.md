@@ -1,12 +1,16 @@
-# Route Resilience
+# TRACE — Route Resilience
 
 **Find the road junctions a city can least afford to lose.**
 
-Route Resilience converts satellite imagery into a routable road graph, flags inferred/healed links, ranks structural chokepoints and shows how junction or area failures change routing and global efficiency.
+TRACE converts satellite imagery into a routable road graph, flags inferred/healed links, ranks structural chokepoints and shows how junction or area failures change routing and global efficiency.
 
 [Open the public dashboard](https://trace.tiwaribabu.in) · [Setup](SETUP.md) · [Evaluation](docs/Evaluation.md) · [Current work](docs/Tracker.md)
 
-> **Status (2026-09-29):** the Next.js/React field atlas and thin FastAPI boundary are live on Oracle at `12d0a5c` with Modal v3.2. Strict Host/SNI enforcement, the public sample API and a consented upload-to-export run are verified. P2/P3 evidence was regenerated from a 573-node/828-edge MultiGraph, and v3.2 remains production because the higher-scoring graph-first candidate lacks a deployable upstream license. O1, the 2026-09-29 audit fixes (F12/O2), HTML cache revalidation (OPS-3) and the browser upload timeout fix (F13) are live, and the X1 backup demo was captured from that release.
+| City picker | Stress test |
+|---|---|
+| ![The city picker lists 13 areas with their worst single-junction loss](docs/images/picker.png) | ![Failing a junction in Delhi Connaught Place and the efficiency it costs](docs/images/stress.png) |
+
+> **Status (2026-12-13):** the Next.js/React field atlas and thin FastAPI boundary are live on Oracle at `30bf745`, with segmentation model `a4-roadseg-v4` on Modal (rollback `a4-roadseg-v3.3`). The app opens on a city picker over 13 areas, each with an OpenStreetMap atlas and a v4 imagery atlas, and uploaded images can be stress-tested. What is left before the project is called complete is tracked in the [v2.0.0 milestone](https://github.com/Akshat-Tiwari69/Trace/milestone/1).
 
 ## What it does
 
@@ -47,17 +51,15 @@ On the strict common-unit chip/vector-GT gate (127/127 chips), A18-LoRA raw APLS
 
 Do not compare those absolute chip scores to the legacy tile-mask APLS column above; they use different units and ground truth.
 
-### Current committed Panaji sample
+### City atlases
 
-- 573 nodes / 828 edges; 24 closed rings retained
-- build-time healing: 8 → 3 components; five bridges added, four surviving final inferred edges
-- 100 articulation nodes / 90 structural bridges
-- APLS vs cached OSM truth: `0.5534`
-- 40-step targeted RI: mean `0.7526`, end `0.5532`; seed-43 random reference mean `0.8912`, end `0.6917`
+The picker serves 13 neighbourhood-scale areas, one per corpus city. Each has a committed OpenStreetMap atlas in `data/atlas/` (graph, criticality ranking, failure curve and an `_atlas.json` record) that anyone can rebuild with `python -m src.pipeline.build_city_atlas --source osm`; the v4 imagery atlases are built from provider imagery and stay on the host. Each record stores the **worst single failure**, found by failing every junction once: for example Delhi Connaught Place loses 10.7% efficiency when J-207 fails, although its most-central junction costs only 3.4%. See [Evaluation.md](docs/Evaluation.md).
 
-Multi-step failure now isolates failed nodes while preserving the baseline node universe, so RI remains comparable and bounded. The current graph, resilience, flood and percolation evidence is regenerated and fingerprinted in `data/sample/panaji_demo_evidence_manifest.json`; older curve artifacts are superseded.
+### Batch/test fixture: the Panaji sample
 
-## Quickstart — sample field atlas
+The committed `data/sample/panaji_demo_*` files (573 nodes / 828 edges) are no longer in the app. They remain the fixture for the batch pipeline, the evidence reports below and the tests; their graph, resilience, flood and percolation evidence is fingerprinted in `data/sample/panaji_demo_evidence_manifest.json`.
+
+## Quickstart — city atlases
 
 Python 3.11 and Node.js 22:
 
@@ -74,7 +76,7 @@ cd ..
 python -m uvicorn src.app.api:app --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000`. The committed sample needs no model, GPU, or Modal secret. **Analyze imagery** requires `MODAL_SEG_URL` and `MODAL_SEG_KEY`.
+Open `http://127.0.0.1:8000`. The committed OSM city atlases need no model, GPU, or Modal secret. **Analyze imagery** requires `MODAL_SEG_URL` and `MODAL_SEG_KEY`. It takes a PNG, JPEG or GeoTIFF; a GeoTIFF (north-up, an EPSG-coded UTM/metric or geographic CRS, 8-bit RGB/grey or 16-bit grey) is measured in true metres and opens in the studio.
 
 ## Run your own image through P1→P3
 
@@ -127,7 +129,8 @@ src/pipeline/p3_analysis/  criticality, resilience, APLS and scenarios
 src/pipeline/run_pipeline.py
 src/app/                   FastAPI, domain service, Modal client and upload queue/analysis
 web/                       Next.js/React/MapLibre field atlas and browser tests
-data/sample/               committed demo contracts and evidence
+data/atlas/                committed OSM city atlases served by the app
+data/sample/               Panaji batch/test fixture and its evidence
 deploy/                    Oracle/Modal/Caddy/systemd configuration
 docs/                      product, architecture, evidence, research and coordination
 tests/                     CPU/unit/contract/application tests
@@ -149,7 +152,7 @@ tests/                     CPU/unit/contract/application tests
 python -m pytest tests/ -q
 ```
 
-CI runs Python tests and production dependency smoke plus TypeScript, lint, unit, static-build, bundle-budget, Playwright, responsive, and axe gates.
+CI runs the Python tests with coverage, `ruff` and `mypy`, a production dependency smoke, `pip-audit` and `npm audit`, CodeQL, and the web gates: TypeScript, lint, unit tests, static build, bundle budgets, Playwright journeys with axe checks in Chromium, Firefox, WebKit and Mobile Safari, full-stack journeys against the real API, and Lighthouse.
 
 ## Current roadmap
 
@@ -158,11 +161,13 @@ CI runs Python tests and production dependency smoke plus TypeScript, lint, unit
 3. **A46 (complete):** graph-first candidate passed the routing gate but was blocked from deployment by its missing upstream license.
 4. **F9 (complete):** the Next.js/React/MapLibre experience and FastAPI replacement are live.
 5. **O1 → X1 (complete):** the final backup demo was captured from the approved release on 2026-09-29.
+6. **C1–C5, U1, R34 (complete):** city atlases and picker, upload stress tests, and the `a4-roadseg-v4` model are live.
+7. **v2.0.0 (active):** close the [completion milestone](https://github.com/Akshat-Tiwari69/Trace/milestone/1) and tag the release.
 
-See [Tracker.md](docs/Tracker.md) for status and [bugs.md](bugs.md) for the current issue ledger.
+See [Tracker.md](docs/Tracker.md) for status. Open issues live in [GitHub Issues](https://github.com/Akshat-Tiwari69/Trace/issues); [bugs.md](bugs.md) keeps the closed findings.
 
 ## Licensing and data
 
 OSM, DeepGlobe, SpaceNet, Esri/provider imagery, Cartosat and any upstream model code each have separate terms. Raw/provider imagery is not redistributed; dataset use and limitations are recorded in [Research.md](docs/Research.md).
 
-This repository currently has **no top-level code license**, so do not assume permission to reuse or redistribute the project code. Selecting a code license is tracked as `LEGAL-1` in [bugs.md](bugs.md).
+This repository currently has **no top-level code license**, so do not assume permission to reuse or redistribute the project code. Selecting a code license is tracked in [#171](https://github.com/Akshat-Tiwari69/Trace/issues/171).

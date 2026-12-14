@@ -30,7 +30,11 @@ export type AtlasListing = AtlasProvenance & {
   node_count: number;
   edge_count: number;
   critical_count: number;
+  /** True worst single-junction failure (every junction checked). */
   worst_single_loss: number;
+  worst_single_node?: number | null;
+  /** Loss from failing the top-ranked (highest-betweenness) junction. */
+  top_ranked_loss?: number | null;
 };
 
 export type AoiSummary = AtlasProvenance & {
@@ -67,6 +71,8 @@ export type SimulationResult = {
     travel_time_delta_pct: number | null;
     disconnected: boolean;
     disconnected_pairs?: number;
+    baseline_path?: number[];
+    rerouted_path?: number[] | null;
     [key: string]: unknown;
   } | null;
   route?: unknown;
@@ -86,6 +92,14 @@ export type AnalysisJob = {
   started_utc?: string | null;
   finished_utc?: string | null;
   error?: string | null;
+  error_code?: "no_roads_found" | "image_too_large" | "analysis_timeout" | "internal_error" | null;
+};
+
+export type VersionInfo = {
+  commit: string | null;
+  tag: string | null;
+  model: { release: string | null; sha256: string | null; threshold: number | null };
+  atlas_count: number;
 };
 
 export type AnalysisResult = {
@@ -100,10 +114,14 @@ export type AnalysisResult = {
     critical_junctions?: number;
     articulation_points?: number;
     worst_junction?: number | null;
+    worst_junctions_checked?: number;
     [key: string]: unknown;
   };
   criticality: CriticalNode[];
   graph_url: string;
+  /** True for GeoTIFF uploads, which can open in the studio (#177). */
+  georeferenced?: boolean;
+  studio_url?: string | null;
   exports: { json: string; geojson: string };
 };
 
@@ -147,6 +165,17 @@ function checkedAnalysisUrl(path: string): string {
     throw new ApiError("Invalid analysis URL", 400);
   }
   return path;
+}
+
+export function fetchVersion(): Promise<VersionInfo> {
+  return fetchJson("/api/v1/version");
+}
+
+export function releaseLabel(version: VersionInfo): string | null {
+  const release = version.tag ?? (version.commit ? version.commit.slice(0, 7) : null);
+  if (!release) return null;
+  const model = version.model?.release ? ` · model ${version.model.release}` : "";
+  return `Release ${release}${model}`;
 }
 
 export function fetchAtlases(): Promise<{ aois: AtlasListing[] }> {
@@ -204,6 +233,12 @@ export function submitAnalysis(
 
 export function fetchAnalysis(path: string, signal?: AbortSignal): Promise<AnalysisJob> {
   return fetchJson(checkedAnalysisUrl(path), { cache: "no-store", signal });
+}
+
+// A GeoTIFF upload in the atlas shape, so the studio can open it (#177).
+export function fetchAnalysisAtlas(jobId: string): Promise<AoiSummary> {
+  if (!/^[0-9a-f]{32}$/.test(jobId)) throw new ApiError("Invalid analysis identifier", 400);
+  return fetchJson(`/api/v1/analyses/${jobId}/atlas`);
 }
 
 export function fetchAnalysisResult(path: string, signal?: AbortSignal): Promise<AnalysisResult> {

@@ -97,8 +97,8 @@ def compare_centralities(graph, states: dict[int, float], weight: str = "length_
     constant_ranking = len(set(bc_values)) < 2 or len(set(pc_values)) < 2
     rho = None if constant_ranking else float(spearmanr(bc_values, pc_values).statistic)
 
-    top_bc = sorted(bc, key=bc.get, reverse=True)[:top_n]
-    top_pc = sorted(pc, key=pc.get, reverse=True)[:top_n]
+    top_bc = sorted(bc, key=lambda node: bc[node], reverse=True)[:top_n]
+    top_pc = sorted(pc, key=lambda node: pc[node], reverse=True)[:top_n]
     overlap = len(set(top_bc) & set(top_pc)) / top_n if top_n else 1.0
     promoted = [int(n) for n in top_pc if n not in top_bc]  # rose into top-N under demand
     return {

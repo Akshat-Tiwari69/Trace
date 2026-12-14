@@ -64,6 +64,7 @@ export function CityPicker() {
                     <span>
                       {atlas.node_count} junctions · worst single failure −
                       {formatMetric(atlas.worst_single_loss * 100, { digits: 1, suffix: "%" })}
+                      {atlas.worst_single_node != null ? ` (J-${atlas.worst_single_node})` : ""}
                     </span>
                   </a>
                 ))}

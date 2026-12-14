@@ -44,3 +44,20 @@ def test_dependency_roles_are_isolated_and_aggregate_is_complete():
     assert "segmentation-models-pytorch" in train and "segmentation-models-pytorch" not in app
     assert set(dev) == {"pytest", "jupyter"}
     assert aggregate == app | train | dev
+
+
+def test_modal_image_pins_match_the_app_and_training_pins():
+    # #165/#183: the GPU image decodes the same untrusted uploads as the app, so
+    # Pillow (and numpy/fastapi) must be the same version on both sides; torch
+    # must match CI so tests cover what serves.
+    modal = _pins("deploy/requirements-modal.txt")
+    app = _pins("deploy/requirements-app.txt")
+    train = _pins("requirements-train.txt")
+    for name in ("pillow", "numpy"):
+        assert modal[name].lower() == app[name].lower(), name
+    assert modal["fastapi[standard]"].split("==")[1] == app["fastapi"].split("==")[1]
+    assert modal["segmentation-models-pytorch"] == train["segmentation-models-pytorch"]
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert f"pip install {modal['torch']} {modal['torchvision']} " in ci
+    source = (ROOT / "deploy" / "modal_app.py").read_text(encoding="utf-8")
+    assert 'pip_install_from_requirements("deploy/requirements-modal.txt")' in source

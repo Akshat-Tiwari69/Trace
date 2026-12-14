@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,6 +29,13 @@ def _image_bytes(*, size: tuple[int, int] = (64, 64), format: str = "PNG") -> by
     return output.getvalue()
 
 
+@pytest.fixture(autouse=True)
+def _isolated_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.app import usage
+
+    monkeypatch.setattr(usage, "USAGE_PATH", tmp_path / "usage.json")
+
+
 @pytest.fixture(scope="module")
 def client() -> TestClient:
     with TestClient(create_app(start_worker=False)) as test_client:
@@ -37,7 +45,10 @@ def client() -> TestClient:
 def test_health_and_security_headers(client: TestClient) -> None:
     response = client.get("/healthz")
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    health = response.json()
+    assert health["status"] == "ok"
+    assert {"worker_alive", "queue_depth", "disk_free_mb", "modal_configured", "commit"} <= set(health)
+    assert "MODAL_SEG_KEY" not in response.text
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["x-frame-options"] == "DENY"
     assert "default-src 'self'" in response.headers["content-security-policy"]
@@ -51,11 +62,52 @@ def test_sample_manifest_is_contract_shaped(client: TestClient) -> None:
     assert payload["label"] == "Connaught Place, Delhi"
     assert payload["node_count"] == len(payload["critical_nodes"])
     assert payload["edge_count"] > 0
-    assert payload["graph_url"] == "/api/v1/aois/delhi_cp_osm/graph"
+    assert payload["graph_url"].startswith("/api/v1/aois/delhi_cp_osm/graph?v=")
     assert payload["critical_nodes"][0]["rank"] == 1
     assert payload["resilience_curve"][0]["targeted_resilience_index"] == 1.0
     assert len(payload["bounds"]) == 4
     assert response.headers["cache-control"] == "public, max-age=60, stale-while-revalidate=300"
+
+
+def test_only_the_versioned_graph_url_is_cached_as_immutable(client: TestClient) -> None:
+    graph_url = client.get("/api/v1/aois/delhi_cp_osm").json()["graph_url"]
+    versioned = client.get(graph_url)
+    assert versioned.headers["cache-control"] == "public, max-age=31536000, immutable"
+    for url in ("/api/v1/aois/delhi_cp_osm/graph", "/api/v1/aois/delhi_cp_osm/graph?v=stale"):
+        assert client.get(url).headers["cache-control"] == "no-cache"
+    etag = versioned.headers["etag"]
+    for header in (f"W/{etag}", f'"other", {etag}', etag[:-1] + '-gzip"', "*"):
+        response = client.get(graph_url, headers={"if-none-match": header})
+        assert response.status_code == 304, header
+    assert client.get(graph_url, headers={"if-none-match": '"other"'}).status_code == 200
+
+
+def test_rebuilding_an_atlas_changes_its_graph_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.app import service
+
+    atlas_dir = Path(service.ROOT) / "data" / "atlas"
+    for path in atlas_dir.glob("delhi_cp_osm_*"):
+        (tmp_path / path.name).write_bytes(path.read_bytes())
+    monkeypatch.setattr(service, "ATLAS_DIRS", (tmp_path,))
+
+    def graph_url() -> str:
+        service.atlas_registry.cache_clear()
+        service.load_dataset.cache_clear()
+        with TestClient(create_app(start_worker=False)) as fresh:
+            return fresh.get("/api/v1/aois/delhi_cp_osm").json()["graph_url"]
+
+    try:
+        before = graph_url()
+        graph_path = tmp_path / "delhi_cp_osm_graph.geojson"
+        graph_path.write_bytes(graph_path.read_bytes() + b"\n")
+        after = graph_url()
+    finally:
+        monkeypatch.undo()
+        service.atlas_registry.cache_clear()
+        service.load_dataset.cache_clear()
+    assert before != after
 
 
 def test_unknown_aoi_is_not_interpolated_into_paths(client: TestClient) -> None:
@@ -162,7 +214,7 @@ def test_upload_validates_then_queues_modal_mask(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(api.job_queue, "pending_count", lambda: 0)
     monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
 
-    def submit(value: np.ndarray, resolution_m: float) -> str:
+    def submit(value: np.ndarray, resolution_m: float, georef: dict | None = None) -> str:
         queued.update(mask=value, resolution_m=resolution_m)
         return JOB_ID
 
@@ -185,6 +237,7 @@ def test_upload_validates_then_queues_modal_mask(monkeypatch: pytest.MonkeyPatch
         "status_url": f"/api/v1/analyses/{JOB_ID}",
         "result_url": f"/api/v1/analyses/{JOB_ID}/result",
         "threshold": 0.52,
+        "georeferenced": False,
     }
     assert queued["resolution_m"] == 0.75
     assert isinstance(queued["mask"], np.ndarray)
@@ -339,6 +392,7 @@ def test_analysis_job_ids_and_failures_do_not_leak_paths(
 
     assert unsafe.status_code == 404
     assert failed.json()["error"] == "Analysis failed. Try another image."
+    assert failed.json()["error_code"] == "internal_error"
     assert "secret" not in failed.text
     assert failed_result.status_code == 422
     assert "secret" not in failed_result.text
@@ -367,7 +421,7 @@ def test_static_export_is_served_after_api_routes(tmp_path: Path) -> None:
         health = static_client.get("/healthz")
     assert homepage.status_code == 200
     assert "Field atlas" in homepage.text
-    assert health.json() == {"status": "ok"}
+    assert health.json()["status"] == "ok"
 
 
 def test_html_revalidates_after_deploys_while_hashed_assets_stay_immutable(
@@ -448,6 +502,32 @@ def test_representative_reroute_discloses_disconnection_and_finite_detour() -> N
     assert finite["travel_time_delta_pct"] == 100.0
 
 
+def test_representative_reroute_covers_multi_junction_failures() -> None:
+    # #194: 0-1-2-3 in a line with a long bypass 0-4-3; failing 1 and 2 together
+    # forces 0 -> 3 onto the bypass, which a single-failure search never reports.
+    graph = nx.MultiGraph()
+    for u, v in [(0, 1), (1, 2), (2, 3)]:
+        graph.add_edge(u, v, length_m=1.0)
+    graph.add_edge(0, 4, length_m=3.0)
+    graph.add_edge(4, 3, length_m=3.0)
+    route = representative_reroute(graph, [1, 2])
+    assert route is not None
+    assert (route["origin"], route["destination"]) == (0, 3)
+    assert route["baseline_path"] == [0, 1, 2, 3]
+    assert route["rerouted_path"] == [0, 4, 3]
+    assert route["travel_time_delta_pct"] == 100.0
+    assert representative_reroute(graph, []) is None
+
+
+def test_multi_junction_simulation_reports_route_evidence(client: TestClient) -> None:
+    payload = client.post(
+        "/api/v1/simulations", json={"aoi": "delhi_cp_osm", "removed_node_ids": [207, 257]}
+    ).json()
+    route = payload["representative_route"]
+    assert route is not None
+    assert route["disconnected"] or route["travel_time_delta_pct"] > 0
+
+
 def test_module_workers_are_served_as_javascript(tmp_path: Path) -> None:
     # Browsers refuse module workers served as text/plain (Windows' registry lacks .mjs).
     (tmp_path / "index.html").write_text("<h1>Field atlas</h1>", encoding="utf-8")
@@ -472,7 +552,7 @@ def test_atlas_listing_has_provenance_without_loading_graphs(client: TestClient)
 def test_any_registered_atlas_can_be_explored_and_stressed(client: TestClient) -> None:
     summary = client.get("/api/v1/aois/pune_shivajinagar_osm").json()
     assert summary["label"] == "Shivajinagar, Pune" and summary["source"] == "osm"
-    assert summary["graph_url"] == "/api/v1/aois/pune_shivajinagar_osm/graph"
+    assert summary["graph_url"].startswith("/api/v1/aois/pune_shivajinagar_osm/graph?v=")
     assert client.get(summary["graph_url"]).status_code == 200
     top = summary["critical_nodes"][0]["node_id"]
     result = client.post("/api/v1/simulations", json={"aoi": "pune_shivajinagar_osm", "removed_node_ids": [top]}).json()
@@ -505,3 +585,184 @@ def test_an_uploaded_network_can_be_stress_tested(monkeypatch: pytest.MonkeyPatc
     assert payload["active_largest_cc_fraction"] == pytest.approx(0.5)
     assert unknown.status_code == 422
     assert empty.status_code == 422
+
+
+@pytest.mark.parametrize("code", ["no_roads_found", "image_too_large", "analysis_timeout", "internal_error"])
+def test_failed_analysis_reports_a_public_reason(monkeypatch: pytest.MonkeyPatch, code: str) -> None:
+    monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
+    monkeypatch.setattr(api.job_queue, "status", lambda _job_id: {
+        "job_id": JOB_ID, "status": "failed", "error_code": code,
+        "error": "Traceback at /srv/app/src/pipeline/x.py",
+    })
+    with TestClient(create_app()) as analysis_client:
+        status = analysis_client.get(f"/api/v1/analyses/{JOB_ID}")
+        result = analysis_client.get(f"/api/v1/analyses/{JOB_ID}/result")
+    assert status.json()["error_code"] == code
+    assert status.json()["error"] == api.FAILURE_MESSAGES[code]
+    assert result.json()["detail"] == api.FAILURE_MESSAGES[code]
+    assert "/srv" not in status.text + result.text
+
+
+def test_unknown_failure_code_falls_back_to_the_generic_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
+    monkeypatch.setattr(api.job_queue, "status", lambda _job_id: {
+        "job_id": JOB_ID, "status": "failed", "error_code": "made_up"})
+    with TestClient(create_app()) as analysis_client:
+        status = analysis_client.get(f"/api/v1/analyses/{JOB_ID}").json()
+    assert status["error_code"] == "internal_error"
+
+
+@pytest.mark.parametrize(
+    ("host", "key"),
+    [
+        ("203.0.113.7", "203.0.113.7"),
+        ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:ffff:ffff:ffff:fffe", "2001:db8:1:2::/64"),
+        ("::ffff:203.0.113.7", "203.0.113.7"),
+    ],
+)
+def test_ipv6_clients_are_rate_limited_by_their_64_prefix(host: str, key: str) -> None:
+    request = SimpleNamespace(client=SimpleNamespace(host=host))
+    assert api._client_key(request) == key
+
+
+def _upload(client: TestClient):
+    return client.post(
+        "/api/v1/analyses",
+        files={"image": ("roads.png", _image_bytes(), "image/png")},
+        data={"confirm_external_processing": "true"},
+    )
+
+
+def _ready_for_upload(monkeypatch: pytest.MonkeyPatch, calls: list) -> None:
+    mask = io.BytesIO()
+    Image.new("L", (64, 64), 255).save(mask, format="PNG")
+    monkeypatch.setattr(api.modal_client, "MODAL_SEG_URL", "https://modal.invalid/segment")
+    monkeypatch.setenv("MODAL_SEG_KEY", "test-key")
+    monkeypatch.setattr(api.modal_client, "call", lambda _v: calls.append(1) or (mask.getvalue(), 0.5))
+    monkeypatch.setattr(api.job_queue, "cleanup", lambda: 0)
+    monkeypatch.setattr(api.job_queue, "pending_count", lambda: 0)
+    monkeypatch.setattr(api.job_queue, "over_budget", lambda: False)
+    monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
+    monkeypatch.setattr(api.job_queue, "submit", lambda *_a, **_k: JOB_ID)
+    monkeypatch.setattr(api.job_queue, "position", lambda _job_id: 0)
+
+
+def test_global_upload_budget_survives_a_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.app import usage
+
+    calls: list = []
+    _ready_for_upload(monkeypatch, calls)
+    monkeypatch.setattr(usage, "DAILY_UPLOAD_BUDGET", 2)
+    with TestClient(create_app()) as first:
+        assert _upload(first).status_code == 202
+        assert _upload(first).status_code == 202
+    # A restarted process reads the persisted count and keeps refusing.
+    with TestClient(create_app()) as restarted:
+        refused = _upload(restarted)
+        counts = restarted.get("/api/v1/usage").json()
+    assert refused.status_code == 503
+    assert refused.json()["detail"] == "Daily analysis limit reached. Try again tomorrow."
+    assert len(calls) == 2
+    assert counts["uploads_accepted"] == 2 and counts["modal_ok"] == 2
+    assert counts["rejected_budget"] == 1 and counts["daily_budget"] == 2
+
+
+def test_hourly_budget_is_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.app import usage
+
+    calls: list = []
+    _ready_for_upload(monkeypatch, calls)
+    monkeypatch.setattr(usage, "HOURLY_UPLOAD_BUDGET", 1)
+    with TestClient(create_app()) as upload_client:
+        assert _upload(upload_client).status_code == 202
+        assert _upload(upload_client).status_code == 503
+    assert len(calls) == 1
+
+
+def test_spent_disk_budget_refuses_uploads_before_modal(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list = []
+    _ready_for_upload(monkeypatch, calls)
+    monkeypatch.setattr(api.job_queue, "over_budget", lambda: True)
+    with TestClient(create_app()) as upload_client:
+        response = _upload(upload_client)
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Image analysis storage is full. Try again later."
+    assert calls == []
+
+
+def test_version_reports_commit_model_and_atlases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: TestClient
+) -> None:
+    release_file = tmp_path / "release.json"
+    release_file.write_text('{"commit": "abc123", "tag": "v2.0.0", "deployed_utc": "2026-12-13T00:00:00+00:00"}')
+    monkeypatch.setattr(api, "RELEASE_FILE", release_file)
+    with TestClient(create_app(start_worker=False)) as fresh:
+        payload = fresh.get("/api/v1/version").json()
+        health = fresh.get("/healthz").json()
+    assert (payload["commit"], payload["tag"]) == ("abc123", "v2.0.0")
+    assert health["commit"] == "abc123"
+    assert payload["model"]["release"] == "a4-roadseg-v4"
+    assert len(payload["model"]["sha256"]) == 64
+    listed = client.get("/api/v1/aois").json()["aois"]
+    assert payload["atlas_count"] == len(listed)
+    assert all(len(row["graph_sha256"] or "") == 64 for row in payload["atlases"])
+
+
+def test_health_fails_when_the_queue_worker_is_dead(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api.job_queue, "ensure_worker", lambda: None)
+    monkeypatch.setattr(api.job_queue, "worker_alive", lambda: False)
+    with TestClient(create_app()) as fresh:
+        response = fresh.get("/healthz")
+    assert response.status_code == 503
+    assert response.json()["status"] == "degraded"
+
+
+def test_atlas_worst_single_failure_is_the_true_worst_junction(client: TestClient) -> None:
+    # Delhi CP (#163): the top-betweenness junction costs 3.4%, but J-207, a cut
+    # vertex ranked 13th by betweenness, costs 10.7%.
+    row = next(r for r in client.get("/api/v1/aois").json()["aois"] if r["aoi"] == "delhi_cp_osm")
+    assert row["worst_single_node"] == 207
+    assert row["worst_single_loss"] == pytest.approx(0.1066, abs=1e-3)
+    assert row["top_ranked_loss"] == pytest.approx(0.0335, abs=1e-3)
+    simulated = client.post(
+        "/api/v1/simulations", json={"aoi": "delhi_cp_osm", "removed_node_ids": [207]}
+    ).json()
+    assert simulated["efficiency_loss"] == pytest.approx(row["worst_single_loss"], abs=1e-6)
+
+
+def test_csp_allows_only_hashed_inline_scripts(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("<script>boot()</script>", encoding="utf-8")
+    digest = "'sha256-abc+/=='"
+    (tmp_path / "csp-hashes.json").write_text(
+        json.dumps({"script-src": [digest, "'unsafe-inline'"]}), encoding="utf-8"
+    )
+    with TestClient(create_app(web_out=tmp_path, start_worker=False)) as static_client:
+        csp = static_client.get("/").headers["content-security-policy"]
+    assert f"script-src 'self' {digest};" in csp
+    assert "unsafe-inline'; style-src" not in csp  # never for scripts
+    assert "img-src 'self' data: blob:;" in csp
+
+
+def test_csp_follows_the_live_web_release(tmp_path: Path) -> None:
+    releases = {}
+    for name, digest in (("one", "'sha256-one='"), ("two", "'sha256-two='")):
+        release = tmp_path / name
+        release.mkdir()
+        (release / "index.html").write_text("ok", encoding="utf-8")
+        (release / "csp-hashes.json").write_text(json.dumps({"script-src": [digest]}))
+        releases[name] = release
+    live = tmp_path / "out"
+    live.symlink_to(releases["one"], target_is_directory=True)
+    with TestClient(create_app(web_out=live, start_worker=False)) as static_client:
+        assert "'sha256-one='" in static_client.get("/").headers["content-security-policy"]
+        live.unlink()
+        live.symlink_to(releases["two"], target_is_directory=True)
+        assert "'sha256-two='" in static_client.get("/").headers["content-security-policy"]
+
+
+def test_export_without_hashes_keeps_working(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("ok", encoding="utf-8")
+    with TestClient(create_app(web_out=tmp_path, start_worker=False)) as static_client:
+        csp = static_client.get("/").headers["content-security-policy"]
+    assert "script-src 'self' 'unsafe-inline';" in csp

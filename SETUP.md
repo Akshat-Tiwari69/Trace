@@ -54,7 +54,7 @@ python -c "import fastapi, networkx, geopandas, skimage, sknw; import src.app.ap
 python -m uvicorn src.app.api:app --host 127.0.0.1 --port 8000
 ```
 
-The committed Panaji sample works without a checkpoint, GPU, Modal URL or secret.
+The committed OSM city atlases in `data/atlas/` power the app without a checkpoint, GPU, Modal URL or secret.
 
 **Analyze imagery** requires both `MODAL_SEG_URL` and `MODAL_SEG_KEY`. Local sample exploration remains available when they are absent.
 
@@ -63,7 +63,7 @@ The committed Panaji sample works without a checkpoint, GPU, Modal URL or secret
 Install the intended CPU Torch wheels **before** root requirements so `segmentation-models-pytorch` does not resolve an unintended default Torch build:
 
 ```bash
-python -m pip install torch==2.4.1 torchvision==0.19.1 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install torch==2.13.0 torchvision==0.28.0 --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -r requirements.txt
 python -m pip check
 ```
@@ -187,7 +187,7 @@ Read `docs/Evaluation.md` before interpreting or comparing outputs; the chip and
 - **Torch pulled the wrong build:** recreate the venv and install the intended CPU/GPU Torch wheels before `requirements.txt`.
 - **GPU unavailable/unsupported capability:** select a compatible current official PyTorch/CUDA wheel; do not proceed on silent CPU fallback.
 - **Geospatial wheel build failure:** use a clean Python 3.11 environment and common supported platform; fall back to conda-forge rather than hand-building GDAL.
-- **Field atlas sample missing:** verify `data/sample/panaji_demo_graph.geojson`, `_criticality.csv` and `_resilience.csv` exist, then rebuild `web/out`.
+- **City picker is empty:** verify `data/atlas/` holds each city's `_atlas.json`, `_graph.geojson`, `_criticality.csv` and `_resilience.csv`, then restart the API and rebuild `web/out`.
 - **Imagery analysis unavailable:** set both Modal environment variables or use sample mode.
 - **Local environment has unrelated dependency conflicts:** recreate it by role; clean CI and the commands above are the reference.
 

@@ -58,6 +58,12 @@ export function initialAoi(search: string): string | null {
   return city && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(city) ? city : null;
 }
 
+// ?analysis=<job id> opens a georeferenced upload in the studio (#177).
+export function initialAnalysis(search: string): string | null {
+  const id = new URLSearchParams(search).get("analysis");
+  return id && /^[0-9a-f]{32}$/.test(id) ? id : null;
+}
+
 export function formatMetric(value: number | null | undefined, format: MetricFormat = {}): string {
   if (value == null || !Number.isFinite(value)) return "Not available";
   const { digits = 2, prefix = "", suffix = "" } = format;
@@ -134,4 +140,99 @@ export function criticalityCsv(
     removed.has(row.node_id) ? "failed" : "active",
   ].map(csvCell).join(","));
   return [header.join(","), ...body].join("\r\n") + "\r\n";
+}
+
+// The API accepts at most this many failed junctions per scenario.
+export const MAX_FAILED_JUNCTIONS = 50;
+
+const EARTH_RADIUS_M = 6_371_008.8;
+
+// Junctions within radiusM metres of the centre junction, centre included, for an
+// area failure (#176). x/y are longitude/latitude; at neighbourhood scale the
+// equirectangular approximation is well under a metre off.
+export function junctionsWithin<T extends { node_id: number; x: number; y: number }>(
+  nodes: readonly T[],
+  center: T,
+  radiusM: number,
+): number[] {
+  const toRad = Math.PI / 180;
+  const cosLat = Math.cos(center.y * toRad);
+  return nodes
+    .filter((node) => {
+      const dx = (node.x - center.x) * toRad * cosLat * EARTH_RADIUS_M;
+      const dy = (node.y - center.y) * toRad * EARTH_RADIUS_M;
+      return Math.hypot(dx, dy) <= radiusM;
+    })
+    .map((node) => node.node_id)
+    .sort((a, b) => a - b);
+}
+
+type RouteGraph = { features: { geometry: { type: string; coordinates: unknown }; properties: Record<string, unknown> }[] };
+
+// The representative route as map lines (#194): the original route and the detour,
+// following each road's own geometry. Empty when the API reported no route.
+export function routeGeoJson(
+  graph: RouteGraph,
+  route: { baseline_path?: unknown; rerouted_path?: unknown } | null | undefined,
+): { type: "FeatureCollection"; features: { type: "Feature"; geometry: { type: "LineString"; coordinates: number[][] }; properties: { route: string } }[] } {
+  const edges = new Map<string, { u: number; coordinates: number[][]; length: number }>();
+  for (const feature of graph.features) {
+    const { feature_type: type, u, v, length_m: length } = feature.properties;
+    if (type !== "edge" || feature.geometry.type !== "LineString") continue;
+    const key = [Number(u), Number(v)].sort((a, b) => a - b).join("-");
+    const candidate = { u: Number(u), coordinates: feature.geometry.coordinates as number[][], length: Number(length ?? Infinity) };
+    const current = edges.get(key);
+    if (!current || candidate.length < current.length) edges.set(key, candidate); // routing uses the shortest parallel road
+  }
+  const line = (path: unknown): number[][] | null => {
+    if (!Array.isArray(path) || path.length < 2) return null;
+    const coordinates: number[][] = [];
+    for (let index = 1; index < path.length; index += 1) {
+      const [from, to] = [Number(path[index - 1]), Number(path[index])];
+      const edge = edges.get([from, to].sort((a, b) => a - b).join("-"));
+      if (!edge) return null;
+      const segment = edge.u === from ? edge.coordinates : [...edge.coordinates].reverse();
+      coordinates.push(...(coordinates.length ? segment.slice(1) : segment));
+    }
+    return coordinates;
+  };
+  const features = [];
+  for (const [name, path] of [["baseline", route?.baseline_path], ["reroute", route?.rerouted_path]] as const) {
+    const coordinates = line(path);
+    if (coordinates) features.push({ type: "Feature" as const, geometry: { type: "LineString" as const, coordinates }, properties: { route: name } });
+  }
+  return { type: "FeatureCollection", features };
+}
+
+// Junctions inside a drawn area (#176): ray casting on lon/lat, which is exact
+// enough at neighbourhood scale. ring is [lon, lat] corners, unclosed.
+export function junctionsInPolygon<T extends { node_id: number; x: number; y: number }>(
+  nodes: readonly T[],
+  ring: readonly (readonly [number, number])[],
+): number[] {
+  if (ring.length < 3) return [];
+  const inside = (x: number, y: number) => {
+    let result = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) result = !result;
+    }
+    return result;
+  };
+  return nodes.filter((node) => inside(node.x, node.y)).map((node) => node.node_id).sort((a, b) => a - b);
+}
+
+export function areaGeoJson(ring: readonly (readonly [number, number])[]) {
+  const closed = ring.length >= 3 ? [...ring, ring[0]] : [...ring];
+  return {
+    type: "FeatureCollection" as const,
+    features: ring.length
+      ? [
+          { type: "Feature" as const, geometry: { type: "LineString" as const, coordinates: closed.map((point) => [...point]) }, properties: { area: "outline" } },
+          ...ring.map((point) => ({ type: "Feature" as const, geometry: { type: "Point" as const, coordinates: [...point] }, properties: { area: "corner" } })),
+          ...(ring.length >= 3 ? [{ type: "Feature" as const, geometry: { type: "Polygon" as const, coordinates: [closed.map((point) => [...point])] }, properties: { area: "fill" } }] : []),
+        ]
+      : [],
+  };
 }

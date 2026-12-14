@@ -305,3 +305,25 @@ A51 minus A50e: chips +0.0295 [+0.0124, +0.0466], Kolkata APLS +0.0814, Hyderaba
 **Gap bridging (P2 healing) on the chip graphs (2026-10-06).** The chip gate scores the raw skeleton graph; production P2 (`construct_graph`) also prunes, heals gaps (distance/angle/crossing guards plus a 0.3 probability-corridor check) and simplifies. Variants were compared on the A51 validation chips and the pre-registered pick (highest A51 validation APLS) was P2 with `gap_max_m=80` (production default 40); that variant alone was then scored once on the 127 frozen chips: A51 0.3839 → **0.3932** (+0.0093, CI [+0.0045, +0.0153]); v3.3 0.3375 → 0.3518 (+0.0142, CI [+0.0089, +0.0200]); A51 minus v3.3 with both healed +0.0414 (CI [+0.0237, +0.0590]). Healing helps both models a little (less for A51, which leaves fewer gaps) and does not change the ranking; topology gaps are not the main limit. The production gap distance stays at 40 m pending the 40-vs-80 m validation comparison.
 
 **Released as `a4-roadseg-v4` (2026-10-06, owner decision).** `road_v4.pt` (stage 1, threshold 0.55), SHA-256 `5daf088a4fd0a57041db84e1513df173a16088bf80dd76adc60185cfce0b05f3`. A Modal staging run on the production image (torch 2.4.1, smp 0.3.4, T4) verified the checksum; its mask on a public DeepGlobe test tile differed from local inference (torch 2.12) on 2 of 1,048,576 pixels, both at probability 0.5499 against the 0.55 threshold.
+
+## Worst single failure in the city atlases (#163, 2026-12-13)
+
+The picker's "worst single failure" used to be the loss from failing the **highest-betweenness** junction (step 1 of the targeted curve). That is not the junction whose loss costs the most efficiency: cut vertices with modest betweenness can disconnect whole districts. `worst_single_failure()` (`src/pipeline/p3_analysis/resilience.py`) now fails every junction once, with the same baseline and source sampling the live simulator uses (exact up to 256 nodes, otherwise k=256, seed 42), and `build_city_atlas --refresh-records` stores the result as `worst_single_loss` + `worst_single_node`. The old number stays in the record as `top_ranked_loss`. Uploads check the top 20 junctions by betweenness plus the top 20 cut vertices (bounded for the shared CPU queue) and report how many were checked.
+
+| Atlas | Nodes | Before: top-ranked loss | True worst junction | After: worst single loss |
+|---|---:|---:|---|---:|
+| ahmedabad_navrangpura_osm | 850 | 3.1% | J-217 | 3.6% |
+| bengaluru_indiranagar_osm | 425 | 1.9% | J-394 | 4.0% |
+| bhubaneswar_saheednagar_osm | 563 | 18.8% | J-449 | 18.8% |
+| chennai_tnagar_osm | 955 | 0.9% | J-808 | 2.6% |
+| delhi_cp_osm | 249 | 3.4% | J-207 | 10.7% |
+| guwahati_paltanbazaar_osm | 719 | 4.6% | J-418 | 4.6% |
+| hyderabad_banjara_osm | 1172 | 1.4% | J-212 | 6.2% |
+| jaipur_cscheme_osm | 784 | 2.7% | J-295 | 4.1% |
+| kolkata_park_st_osm | 700 | 2.5% | J-326 | 3.7% |
+| lucknow_hazratganj_osm | 469 | 3.3% | J-79 | 8.0% |
+| mumbai_bandra_osm | 375 | 0.9% | J-319 | 8.6% |
+| patna_boring_osm | 963 | 1.1% | J-593 | 6.0% |
+| pune_shivajinagar_osm | 612 | 5.6% | J-92 | 10.0% |
+
+In 11 of 13 atlases the top-ranked junction is not the worst single failure; the old headline understated it by up to about 9× (Mumbai Bandra). Graphs are unchanged (same `graph_sha256`). The imagery atlases on the host need the same `--source imagery --refresh-records` run there.

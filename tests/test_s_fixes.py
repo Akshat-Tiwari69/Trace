@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from src.pipeline.p2_graph.config import GraphConfig, sanitize_aoi
-from src.pipeline.p2_graph.graph_io import atomic_write, load_graphml, save_graphml
+from src.pipeline.p2_graph.graph_io import atomic_write, save_graphml
 
 
 # --------------------------------------------------------------------------- #
@@ -205,8 +205,8 @@ def test_geographic_raster_transform_is_converted_to_metres():
     geographic = Affine(1e-5, 0.0, 72.8, 0.0, -1e-5, 19.1)
     metric, metric_crs = ensure_metric_transform(
         geographic, "EPSG:4326", width=100, height=100)
-    x0, y0 = metric * (50, 50)
-    x1, y1 = metric * (51, 50)
+    x0, y0 = metric @ (50, 50)
+    x1, y1 = metric @ (51, 50)
     pixel_m = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
     assert 0.8 < pixel_m < 1.3
     assert metric_crs.is_projected
@@ -221,8 +221,8 @@ def test_projected_feet_transform_is_converted_to_metres():
     feet = Affine(10.0, 0.0, 2_000_000.0, 0.0, -10.0, 14_000_000.0)
     metric, metric_crs = ensure_metric_transform(
         feet, "EPSG:2277", width=100, height=100)
-    x0, y0 = metric * (50, 50)
-    x1, y1 = metric * (51, 50)
+    x0, y0 = metric @ (50, 50)
+    x1, y1 = metric @ (51, 50)
     pixel_m = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
     assert 2.9 < pixel_m < 3.2
     assert CRS.from_user_input(metric_crs).axis_info[0].unit_conversion_factor == pytest.approx(1.0)

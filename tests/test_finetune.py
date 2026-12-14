@@ -429,7 +429,9 @@ def test_finetune_resume_hands_cuda_rng_states_back_on_cpu(tmp_path, monkeypatch
         return state
 
     received, real_load = [], ft_mod.load_train_state
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    # Patch only finetune's own check: patching torch.cuda.is_available makes
+    # AdamW probe CUDA, which fails on a CUDA-built torch without a GPU (#190).
+    monkeypatch.setattr(ft_mod, "_cuda_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "manual_seed_all", lambda seed: None)
     monkeypatch.setattr(torch.cuda, "get_rng_state_all", lambda: [torch.zeros(4, dtype=torch.uint8)])
     monkeypatch.setattr(torch.cuda, "set_rng_state_all", set_states)

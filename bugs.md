@@ -1,8 +1,10 @@
-# bugs.md — Current Open Issues
+# bugs.md — Closed findings (archive)
 
+> **Open issues live in [GitHub Issues](https://github.com/Akshat-Tiwari69/Trace/issues)** — the single open-issue ledger since 2026-12-13. Milestone [v2.0.0 — Project complete](https://github.com/Akshat-Tiwari69/Trace/milestone/1) holds what must close before the project is called complete; the rest is in [Backlog](https://github.com/Akshat-Tiwari69/Trace/milestone/2). This file keeps the closed findings for history, and each item that was still open here now links to its issue.
+>
 > Historical review findings and their original section numbers are preserved in [`docs/ProductionReadinessAudit-2026-07.md`](docs/ProductionReadinessAudit-2026-07.md). Current code uses durable task/contract references rather than depending on those archived section numbers.
 
-**Last reconciled:** 2026-09-29 · **Active program:** follow-ups below
+**Last reconciled:** 2026-12-13 · open items moved to GitHub Issues
 
 ## Correctness and evidence
 
@@ -17,10 +19,10 @@
 
 ## Model and data
 
-- [ ] **A46-M1 — Raise A18 absolute routing.** LoRA r=4 wins the relative common-unit gate but captures only about 18% of achievable chip routing.
-- [ ] **A46-M2 — Resolve SAM-Road++ licensing/reproducibility.** The inspected upstream snapshot has no clear license/config/dependency lock; do not redistribute code or weights until resolved.
-- [ ] **A46-M3 — Add untouched geography/sensor evidence.** Mumbai is development-only; freeze a new set before inspecting results.
-- [ ] **A46-M4 — Validate real Cartosat PAN.** Current grayscale numbers are only an RGB-to-gray proxy.
+- [ ] **A46-M1 — Raise A18 absolute routing.** → parked with the graph-first track ([#192](https://github.com/Akshat-Tiwari69/Trace/issues/192)). LoRA r=4 wins the relative common-unit gate but captures only about 18% of achievable chip routing.
+- [ ] **A46-M2 — Resolve SAM-Road++ licensing/reproducibility.** → parked with the graph-first track ([#192](https://github.com/Akshat-Tiwari69/Trace/issues/192)). The inspected upstream snapshot has no clear license/config/dependency lock; do not redistribute code or weights until resolved.
+- [ ] **A46-M3 — Add untouched geography/sensor evidence.** → [#186](https://github.com/Akshat-Tiwari69/Trace/issues/186). Mumbai is development-only; freeze a new set before inspecting results.
+- [ ] **A46-M4 — Validate real Cartosat PAN.** → [#191](https://github.com/Akshat-Tiwari69/Trace/issues/191). Current grayscale numbers are only an RGB-to-gray proxy.
 
 ## Production operator checklist (O1)
 
@@ -32,9 +34,9 @@
 - [x] **F12-D1 — `next` critical/high advisories.** Updated to 16.3.6 with non-breaking transitive fixes (npm audit 11 → 3).
 - [x] **O2 — Deploy F12.** Live at `828fd531e2213068c9bdb4cb1b9498be5b4ccbfb` since 2026-09-28 22:27:56 UTC; public J-278 scenario verified.
 - [x] **D2 — `maplibre-gl` critical advisory (DOM.sanitize XSS).** Fixed in F15 (maplibre-gl 6.12; worker served from `/maplibre/<version>/`).
-- [x] **D3 — `vitest` moderate advisory.** Fixed in F15 (vitest 5.0.3, vite 8). Remaining: 5 high `braces` advisories under `eslint-config-next` (lint-time only; no patched release).
-- [ ] **D4 — Python dependencies are not vulnerability-scanned** and GitHub Dependabot alerts are disabled for the repository.
-- [ ] **OPS-1 — No external uptime monitoring.** A transient network-path outage (~21:40–21:45 UTC 2026-09-28) was noticed only by manual probing; the host itself stayed up.
+- [x] **D3 — `vitest` moderate advisory.** Fixed in F15 (vitest 5.0.3, vite 8). The later `braces` advisories under `eslint-config-next` were cleared by the Next.js 16.5 upgrade ([#166](https://github.com/Akshat-Tiwari69/Trace/issues/166)); `npm audit` reports 0.
+- [x] **D4 — Python dependencies are not vulnerability-scanned** → [#168](https://github.com/Akshat-Tiwari69/Trace/issues/168): `pip-audit` and Dependabot config added in CI; turning on the repository's Dependabot alerts is an owner setting. and GitHub Dependabot alerts are disabled for the repository.
+- [ ] **OPS-1 — No external uptime monitoring.** → [#175](https://github.com/Akshat-Tiwari69/Trace/issues/175): a scheduled uptime workflow and `deploy/RUNBOOK.md` were added; it runs once on `main`. A transient network-path outage (~21:40–21:45 UTC 2026-09-28) was noticed only by manual probing; the host itself stayed up.
 - [x] **F13 — Browser uploads aborted after 10 s.** The upload POST inherited the 10 s default while the server waits for the Modal call, so cold-start uploads failed in the UI although the server finished them. Now uses a 390 s `UPLOAD_TIMEOUT_MS`, above the server's worst-case Modal retry budget. Live at `12d0a5c`; a cold-start browser upload completed in 23 s during X1.
 - [x] **F12-W1 — Methodology prefetch 404 (cosmetic).** Fixed in F16 (`prefetch={false}`). The static export writes `methodology/__next.methodology/__PAGE__.txt`, but the client prefetches `__next.methodology.__PAGE__.txt`; still present on `next` 16.3.6. Navigation works; only a console error appears. `prefetch={false}` on the Method link would silence it.
 - [x] **OPS-2 — `rpcbind` listened on the host.** Disabled during the 2026-09-29 maintenance (no NFS mounts or dependants).
@@ -45,9 +47,9 @@
 - [x] **A45-R1 — Separate clean dependency roles.** Core, hosted-app, training and additive dev roles now compose into the CI/full-development aggregate.
 - [x] **A45-R2 — Make the notebook a thin launcher.** The notebook calls maintained training code; a structural test prevents local trainer definitions from returning.
 - [x] **A45-R3 — Replace archived `bugs.md §…` code comments.** Current code/tests use durable task/contract references or self-contained rationale.
-- [ ] **O1-R1 — Reconcile the public/default branch and application release.** GitHub `main` remains far behind `dev`; decide the human stage-gate update and create an approved application ref before claiming the public repository/release is current.
-- [ ] **A46-R1 — Track A18/A46 configs and result artifacts** in a license-safe reproducible form.
-- [ ] **LEGAL-1 — Choose a repository code license.** No top-level `LICENSE` currently grants reuse rights; dataset/provider licenses are separate and must not be treated as the code license.
+- [ ] **O1-R1 — Reconcile the public/default branch and application release.** → [#173](https://github.com/Akshat-Tiwari69/Trace/issues/173). GitHub `main` remains far behind `dev`; decide the human stage-gate update and create an approved application ref before claiming the public repository/release is current.
+- [ ] **A46-R1 — Track A18/A46 configs and result artifacts** → parked with the graph-first track ([#192](https://github.com/Akshat-Tiwari69/Trace/issues/192)); see the closing note in [Research.md](docs/Research.md). in a license-safe reproducible form.
+- [ ] **LEGAL-1 — Choose a repository code license.** → [#171](https://github.com/Akshat-Tiwari69/Trace/issues/171). No top-level `LICENSE` currently grants reuse rights; dataset/provider licenses are separate and must not be treated as the code license.
 - [x] **F9 — Replace Streamlit/Folium with the authorized researched web experience** (merged in PR #132 and live since O1).
 
 ## Recently closed

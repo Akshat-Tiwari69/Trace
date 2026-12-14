@@ -100,7 +100,7 @@ def test_cached_fetcher_refetches_a_corrupt_cache_entry(tmp_path, monkeypatch):
 
 def test_cached_fetcher_never_caches_a_non_image(tmp_path, monkeypatch):
     monkeypatch.setattr(bg, "_default_tile_fetcher", lambda z, x, y, url: b"<html>quota</html>")
-    with pytest.raises(Exception):
+    with pytest.raises(OSError):  # PIL.UnidentifiedImageError
         bg.cached_fetcher("u", tmp_path)(19, 1, 2)
     assert not any(p.is_file() for p in tmp_path.rglob("*"))
 

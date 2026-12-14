@@ -11,18 +11,21 @@ import { MetricStrip } from "@/components/metric-strip";
 import { ModeSwitcher } from "@/components/mode-switcher";
 import { RankingsTable } from "@/components/rankings-table";
 import { ResilienceChart } from "@/components/resilience-chart";
+import { ReleaseBadge } from "@/components/release-badge";
 import { ScenarioPanel } from "@/components/scenario-panel";
 import { UploadDialog } from "@/components/upload-dialog";
 import {
   ApiError,
+  fetchAnalysisAtlas,
   fetchAoi,
   fetchGraph,
+  runAnalysisSimulation,
   runSimulation,
   type AoiSummary,
   type GeoJsonCollection,
   type SimulationResult,
 } from "@/lib/api";
-import { formatCoordinates, formatMetric, parseNodeIds, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
+import { areaGeoJson, formatCoordinates, formatMetric, junctionsInPolygon, parseNodeIds, routeGeoJson, scenarioKey, sourceLabel, trainingLabel } from "@/lib/model";
 import type { WorkspaceMode } from "@/lib/types";
 
 const NetworkMap = dynamic(() => import("@/components/network-map"), {
@@ -43,7 +46,12 @@ function readInitialState() {
   };
 }
 
-export function ResilienceStudio({ aoi }: { aoi: string }) {
+// A committed city atlas (?city=) or a georeferenced upload (?analysis=, #177).
+export type StudioSource = { kind: "atlas"; aoi: string } | { kind: "analysis"; jobId: string };
+
+export function ResilienceStudio({ source }: { source: StudioSource }) {
+  const sourceKey = source.kind === "atlas" ? source.aoi : source.jobId;
+  const isAtlas = source.kind === "atlas";
   const [summary, setSummary] = useState<AoiSummary | null>(null);
   const [graph, setGraph] = useState<GeoJsonCollection | null>(null);
   const [mode, setMode] = useState<WorkspaceMode>("explore");
@@ -55,6 +63,8 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [areaRing, setAreaRing] = useState<[number, number][]>([]);
   const simulationRun = useRef(0);
 
   const runFor = useCallback(async (nodes: number[]) => {
@@ -67,7 +77,9 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
     setBusy(true);
     setError(null);
     try {
-      const next = await runSimulation(aoi, nodes);
+      const next = isAtlas
+        ? await runSimulation(sourceKey, nodes)
+        : await runAnalysisSimulation(sourceKey, nodes);
       if (run === simulationRun.current) setSimulation(next);
     } catch (reason) {
       if (run === simulationRun.current) {
@@ -76,7 +88,7 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
     } finally {
       if (run === simulationRun.current) setBusy(false);
     }
-  }, [aoi]);
+  }, [isAtlas, sourceKey]);
 
   useEffect(() => {
     const initial = readInitialState();
@@ -87,7 +99,7 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
       setSelectedNode(initial.selected);
       setRemovedNodes(initial.failed);
     });
-    fetchAoi(aoi)
+    (isAtlas ? fetchAoi(sourceKey) : fetchAnalysisAtlas(sourceKey))
       .then(async (value) => ({ value, graph: await fetchGraph(value.graph_url) }))
       .then(({ value, graph: graphData }) => {
         if (!active) return;
@@ -106,20 +118,26 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
         if (active) setError(reason instanceof Error ? reason.message : "The atlas could not be loaded");
       });
     return () => { active = false; };
-  }, [aoi, runFor]);
+  }, [isAtlas, sourceKey, runFor]);
 
   useEffect(() => {
     if (!summary) return;
-    const params = new URLSearchParams({ city: aoi });
+    const params = new URLSearchParams(isAtlas ? { city: sourceKey } : { analysis: sourceKey });
     if (mode !== "explore") params.set("mode", mode);
     if (selectedNode != null) params.set("junction", String(selectedNode));
     if (removedNodes.length) params.set("failed", removedNodes.join(","));
     const query = params.toString();
     window.history.replaceState(null, "", `?${query}`);
-  }, [aoi, mode, removedNodes, selectedNode, summary]);
+  }, [isAtlas, sourceKey, mode, removedNodes, selectedNode, summary]);
 
   // A result for a different failure set must not read as current.
   const stale = simulation != null && scenarioKey(simulation.removed_node_ids) !== scenarioKey(removedNodes);
+
+  // Only a current result's route is drawn; a stale one would mislead.
+  const route = useMemo(
+    () => (graph && simulation && !stale ? routeGeoJson(graph, simulation.representative_route) : null),
+    [graph, simulation, stale],
+  );
 
   const selected = useMemo(
     () => summary?.critical_nodes.find((row) => row.node_id === selectedNode) ?? null,
@@ -134,10 +152,26 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
     if (mode === "recover") void runFor(next);
   }, [mode, removedNodes, runFor]);
 
+  const addArea = useCallback((nodeIds: number[]) => {
+    setRemovedNodes((current) => [...new Set([...current, ...nodeIds])].sort((a, b) => a - b));
+  }, []);
+
+  const addCorner = useCallback((point: [number, number]) => setAreaRing((ring) => [...ring, point]), []);
+  const areaInside = useMemo(
+    () => (summary ? junctionsInPolygon(summary.critical_nodes, areaRing) : []),
+    [areaRing, summary],
+  );
+  const areaShape = useMemo(() => (areaRing.length ? areaGeoJson(areaRing) : null), [areaRing]);
+  const stopDrawing = useCallback(() => {
+    setDrawing(false);
+    setAreaRing([]);
+  }, []);
+
   const changeMode = useCallback((next: WorkspaceMode) => {
     setMode(next);
+    if (next !== "stress" && next !== "compare") stopDrawing();
     if (next === "recover") void runFor(removedNodes);
-  }, [removedNodes, runFor]);
+  }, [removedNodes, runFor, stopDrawing]);
 
   useEffect(() => {
     const restore = () => {
@@ -221,6 +255,15 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
             onToggleRemoved={toggleRemoved}
             onRun={() => void runFor(removedNodes)}
             onReset={resetScenario}
+            onAddArea={addArea}
+            drawing={{
+              active: drawing,
+              corners: areaRing.length,
+              inside: areaInside,
+              onStart: () => { setAreaRing([]); setDrawing(true); },
+              onFinish: () => { addArea(areaInside); stopDrawing(); },
+              onCancel: stopDrawing,
+            }}
           />
           {mode === "compare" ? <CompareControl value={compareValue} onChange={setCompareValue} /> : null}
           <LayerToggles layers={layers} onChange={setLayers} />
@@ -256,12 +299,18 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
             compareValue={compareValue}
             onSelectNode={setSelectedNode}
             label={summary.label}
+            route={route}
+            drawing={drawing}
+            area={areaShape}
+            onMapClick={addCorner}
           />
           <div className="map-legend" aria-label="Map legend">
             <span><i className="legend-road" /> Road network</span>
             <span><i className="legend-critical" /> Critical</span>
             <span><i className="legend-failed" /> Failed</span>
             <span><i className="legend-inferred" /> Inferred</span>
+            {route?.features.some((feature) => feature.properties.route === "baseline") ? <span><i className="legend-route" /> Original route</span> : null}
+            {route?.features.some((feature) => feature.properties.route === "reroute") ? <span><i className="legend-reroute" /> Detour</span> : null}
           </div>
         </section>
 
@@ -305,7 +354,7 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
               ) : null}
             </>
           ) : <p>Select a critical junction from the map or ranking.</p>}
-          <footer><span>Metric</span><strong>Baseline-normalized global efficiency</strong></footer>
+          <footer><span>Metric</span><strong>Baseline-normalized global efficiency</strong><ReleaseBadge /></footer>
         </aside>
 
         <section className="timeline-panel" id="resilience-timeline" aria-label="Resilience timeline">
@@ -314,7 +363,11 @@ export function ResilienceStudio({ aoi }: { aoi: string }) {
             <h2>How quickly does the city fragment?</h2>
             <p>Targeted loss should fall faster than the seeded random reference.</p>
           </div>
-          <ResilienceChart rows={summary.resilience_curve} activeStep={removedNodes.length} />
+          {summary.resilience_curve.length ? (
+            <ResilienceChart rows={summary.resilience_curve} activeStep={removedNodes.length} />
+          ) : (
+            <p className="timeline-empty">Uploaded networks have no precomputed failure curve. Use Stress to test any set of junctions.</p>
+          )}
           <div className="timeline-readout">
             <span>Scenario step</span>
             <strong>{String(removedNodes.length).padStart(2, "0")}</strong>
