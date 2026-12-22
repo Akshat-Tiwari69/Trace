@@ -3,7 +3,7 @@
 > **Source of truth for current ownership, active work, contracts, and locked decisions.**
 > Detailed experiment evidence belongs in `Evaluation.md` and `Research.md`; this file stays concise enough to route the next task correctly.
 
-**Last updated:** 2026-10-06 · **Phase:** maintenance + A50 data work · **Overall:** F12, OPS-3 and F13 are live at immutable commit `12d0a5c`; segmentation model `a4-roadseg-v4` is live on Modal; multi-city grid corpus (A50) in progress
+**Last updated:** 2026-12-22 · **Phase:** maintenance + A50 data work · **Overall:** F12, OPS-3 and F13 are live at immutable commit `12d0a5c`; segmentation model `a4-roadseg-v4` is live on Modal; multi-city grid corpus (A50) in progress
 
 ---
 
@@ -137,6 +137,7 @@ Status: ✅ done · 🔄 active · ⏳ ready · 🔒 blocked · ⏸ parked/super
 | **F17** | ✅ | Phone and tablet layout | Akshat | F16 | ≤900 px: scenario controls above the map (rail flattened with `display: contents`), compact place card, map 52–55 dvh; metric strip keeps RI + active component; Method link and a labelled Analyze button stay visible; legend moved bottom-left so it never covers scale/attribution; 375 px e2e; PR opened into `dev` |
 | **F18** | ✅ | Readable, never-stale stress results | Akshat | F17 | Result card beside the controls (efficiency lost, RI, active component, link to the curve); a result for a different failure set is marked out of date in the card and strip until re-run; strip delta readable (7→9 px); lighter articulation rings; unit tests; PR opened into `dev` |
 | **F19** | ✅ | Upload-dialog guidance and layout nit | Akshat | F18 | Status line names the next step (image → consent → ready) instead of "Preparing upload", and the GPU stage (the upload request waits for Modal) shows elapsed seconds and the cold-start expectation; "Map layers" legend no longer touches its divider; unit tests; PR opened into `dev` |
+| **F20** | ✅ | Visit length in the access log | Akshat | F19 | Every page sends a data-free `HEAD` for its own path each 15 s while in front and once on leaving; unit tests cover visible and hidden tabs; frontend gates pass; PR opened into `dev` |
 | **C1** | ✅ | Regenerable city atlases | Akshat | F19 | `build_city_atlas` builds one square area per corpus city from OSM (committed `data/atlas/`, 13 areas) or from local imagery + a checkpoint (ignored `data/atlas_private/`, host-only); each `{aoi}_atlas.json` records source, model + SHA-256, seen-in-training, bbox, headline stats and graph SHA-256; Panaji registered; tests; PR opened into `dev` |
 | **C2** | ✅ | Atlas registry API | Akshat | C1 | `GET /api/v1/aois` lists every atlas on the host; summary/graph/simulation serve any registered `aoi` (registry lookup only, never a path); the Panaji singleton is gone; deploy README covers copying imagery atlases to the host; tests; PR opened into `dev` |
 | **C3** | ✅ | City picker | Akshat | C2 | `/` lists every atlas as area cards (source, model release, unseen/training chip, junctions, worst single-junction loss); `?city=` opens a studio for any atlas, whose place card shows the real source/region/coordinates instead of "Verified sample"; links without `city` (pre-picker shares) open Panaji; unit + e2e tests; PR opened into `dev` |
@@ -222,6 +223,10 @@ flowchart LR
 ---
 
 ## §10 · Daily Log
+
+**2026-12-22 (Akshat — F20: visit length)**
+
+- The access log could not tell how long somebody read a page, because a loaded page asks for nothing more. A small inline script in the root layout now requests the page's own headers every 15 s while the tab is in front and once on leaving. It sends no body, query or cookies, and adds no endpoint or stored state. A client component did the same but cost 3.8 KiB of framework chunks and broke the total JavaScript budget (616.1 of 615 KiB).
 
 **2026-10-06 (Akshat — C5: Panaji out of the app)**
 
