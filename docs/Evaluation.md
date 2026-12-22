@@ -356,7 +356,7 @@ Historical `apls` and IoU also tied. Fixing the three recipe faults together gav
 
 OpenStreetMap (through the Overture Maps 2026-12-16 release) gives a second, independently drawn map: under 0.1% of label vertices coincide with one of its vertices. On the 82 chips scorable against both, the OSM map scores 0.455 against the SpaceNet labels while v4 scores 0.589 (+0.133, CI [+0.095, +0.172]). OSM is newer and maps more small lanes, so part of that gap is date and road definition.
 
-No free inference change beat v4's 0.598:
+No single-model or v3.3-based inference change beat v4's 0.598 (averaging with A52 did, slightly; see below):
 
 | Variant (best setting tried) | Score | Against v4, 95% CI |
 |---|---:|---:|
@@ -369,3 +369,15 @@ No free inference change beat v4's 0.598:
 | Whole chip with shadows brightened (gamma 0.6) | 0.578 | −0.020 [−0.050, +0.007] |
 
 Each row is the best of several settings on the same chips, so even the positive ones are optimistic.
+
+**Averaging v4 with A52: a small gain (2026-12-22).** The mean of the two models' road probabilities, cut at 0.50, was the best of 56 settings tried on the 85 validation chips (0.615, +0.018, CI [−0.001, +0.036]; the settings covered v4, A52, their weight average, v4 with test-time flips and three averages, each at four thresholds with and without 80 m gap healing). That one setting was then scored once on the held-out sets against v4 at 0.55:
+
+| Held-out set | Measure | v4 | v4 + A52 | Difference, 95% CI |
+|---|---|---:|---:|---:|
+| Kolkata, 400 images | `apls_routable` | 0.567 | 0.577 | +0.010 [+0.002, +0.019] |
+| Hyderabad, 400 images | `apls_routable` | 0.682 | 0.687 | +0.005 [−0.003, +0.012] |
+| SpaceNet Mumbai, 127 frozen chips | `apls_routable` | 0.617 | 0.634 | +0.017 [−0.002, +0.039] |
+| Kolkata | IoU | 0.388 | 0.396 | +0.008 [+0.004, +0.012] |
+| Hyderabad | IoU | 0.517 | 0.523 | +0.006 [+0.003, +0.009] |
+
+Both cities pooled after the fact: +0.007 [+0.002, +0.013] (`apls_routable`, 800 images). Historical `apls` is flat on both cities (+0.001 and −0.002, both CIs include zero). It passes the A51 safety checks: road-free false-positive share 0.00046 against v4's 0.00050 (land tiles 0.00247 against 0.00251), DeepGlobe 0.650 against 0.646. Averaging the weights into one model did not help on validation (0.597), so the gain costs a second model per upload, roughly twice the GPU time. Not deployed. The frozen chips have now also been used for this comparison.

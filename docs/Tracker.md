@@ -228,7 +228,8 @@ flowchart LR
 
 - Measured v4 on validation and trained Mumbai chips (`Evaluation.md` A52): it finds 95% of major roads on both but 76%/86% of smaller ones, and scores well short of a perfect mask even on trained chips. The routing score gave 0 to pairs with no route in the ground truth itself; `apls_routable` fixes that beside the unchanged `apls`. Under it v4's lead over v3.3 on the validation chips is +0.034 with a CI that touches zero.
 - `modal_train.py` now defines A52: whole chips instead of 42%-padded tiles, rotation/zoom, and a loss that skips road edges. Trained on Modal ($14.63 with the pilot) and scored once: a tie with v4 on the 127 frozen chips, Kolkata and Hyderabad (`Evaluation.md` A52). v4 stays live; nothing was released or deployed.
-- Checked a sample of v4's missed small roads: about one sixth of the length was a clear road, the rest mostly yards, parking or no visible road. No free inference change, including merging OpenStreetMap, beat v4.
+- Checked a sample of v4's missed small roads: about one sixth of the length was a clear road, the rest mostly yards, parking or no visible road. No other inference change, including merging OpenStreetMap, beat v4.
+- Averaging v4 with A52 gives a small gain on the held-out sets (`Evaluation.md` A52) and passes the road-free and DeepGlobe checks. Not deployed: it doubles GPU work per upload, so it is an owner decision.
 
 **2026-10-06 (Akshat — C5: Panaji out of the app)**
 
