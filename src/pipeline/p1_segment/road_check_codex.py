@@ -107,7 +107,8 @@ def main() -> None:
                  "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral",
                  "--output-schema", str(out / "schema.json"), "-o", str(tmp), "-"],
                 input=PROMPT + ", ".join(map(str, numbers)), text=True, encoding="utf-8",
-                errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=out)
+                errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=out,
+                check=False)
             if run.returncode or not tmp.exists():
                 raise SystemExit(f"Codex stopped on {chip}; run again to resume.\n{run.stdout[-1500:]}")
             if read_marks(tmp, numbers) is None:
