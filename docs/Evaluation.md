@@ -344,3 +344,28 @@ Trained minus unseen: +0.101, 95% CI [+0.034, +0.167] (different chips, so diffi
 | Hyderabad, 400 images | 0.682 | 0.680 | −0.002 [−0.011, +0.007] |
 
 Historical `apls` and IoU also tied. Fixing the three recipe faults together gave no measurable gain, so they are unlikely to be the main limit on v4. The frozen chips have now been used for A52 and must not be used to tune it further.
+
+**What v4 misses, and what the labels can support (2026-12-22).** All numbers are `apls_routable` on the 85 validation chips; the frozen chips were not used. A length-weighted random sample of 80 missed stretches of smaller roads (at least 16 m long, more than 5 m from a v4 centreline; 340 such stretches, 19.8 km) was classified by eye by one reader (Claude), so treat the shares as rough:
+
+| Missed stretch | Count | Share of sampled length |
+|---|---:|---:|
+| Lane, yard or parking around buildings | 34 | 44% |
+| No road visible at the label (trees, deep shadow, roofs) | 26 | 35% |
+| Clear road, a real miss | 15 | 17% |
+| Label drawn beside a road v4 found | 5 | 5% |
+
+OpenStreetMap (through the Overture Maps 2026-12-16 release) gives a second, independently drawn map: under 0.1% of label vertices coincide with one of its vertices. On the 82 chips scorable against both, the OSM map scores 0.455 against the SpaceNet labels while v4 scores 0.589 (+0.133, CI [+0.095, +0.172]). OSM is newer and maps more small lanes, so part of that gap is date and road definition.
+
+No free inference change beat v4's 0.598:
+
+| Variant (best setting tried) | Score | Against v4, 95% CI |
+|---|---:|---:|
+| Average with v3.3 | 0.608 | +0.010 [−0.012, +0.031] |
+| Threshold 0.50 | 0.602 | +0.004 [−0.004, +0.014] |
+| Add OSM roads v4 half-sees | 0.599 | +0.002 [−0.008, +0.012] |
+| Add all OSM roads v4 lacks, service roads left out | 0.541 | −0.056 [−0.084, −0.030] |
+| Join gaps along the probability map | 0.585 | −0.013 [−0.031, +0.004] |
+| Whole chip in one view | 0.577 | −0.021 [−0.053, +0.007] |
+| Whole chip with shadows brightened (gamma 0.6) | 0.578 | −0.020 [−0.050, +0.007] |
+
+Each row is the best of several settings on the same chips, so even the positive ones are optimistic.
