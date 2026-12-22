@@ -317,7 +317,7 @@ Data: the 85 scorable A51 *validation* chips and 66 scorable chips drawn at rand
 | `apls` (historical) | 0.5871 | 0.3160 | 0.3545 | +0.0385 [+0.0134, +0.0680] |
 | `apls_routable` | 1.0000 | 0.5640 | 0.5978 | +0.0338 [−0.0005, +0.0705] |
 
-On these chips v4's lead over v3.3 is no longer confidently above zero under the corrected score. The 127-chip and unseen-city results have not been re-scored; the final A52 comparison must score v4 and the candidate together with `apls_routable`.
+On these chips v4's lead over v3.3 is no longer confidently above zero under the corrected score. v4 is re-scored with `apls_routable` on the 127 chips and unseen cities under the A52 result below; v3.3 is not.
 
 **Where v4 loses** (`apls_routable`; road length found within 5 m):
 
@@ -333,4 +333,14 @@ Trained minus unseen: +0.101, 95% CI [+0.034, +0.167] (different chips, so diffi
 
 **Recipe faults found.** (1) A 780 px chip cut into fixed 512 px tiles is 42% black padding. (2) Labels are centrelines painted 6 m wide: a perfect mask shifted by 2 m scores IoU 0.69. (3) Training used only flips and 90° turns. Feeding v4 0.375 m pixels without retraining did not help (37 chips, −0.032, CI [−0.091, +0.020]), and thresholds of 0.2–0.4 were not better on unseen chips.
 
-**A52 protocol (not run yet).** `deploy/modal_train.py` keeps A51's encoder, cities, epoch size and selection gates and changes: whole 780 px chips with random 512 px crops; rotation up to 45° and 0.8–1.25× zoom on half the samples; loss skips 2 px either side of a road edge. The validation chips are the same 133. Validation IoU is not comparable with A51's (whole chips, no padding). The three changes run together, so a win does not say which one helped; separate runs would be needed for that.
+**A52 protocol.** `deploy/modal_train.py` keeps A51's encoder, cities, epoch size and selection gates and changes: whole 780 px chips with random 512 px crops; rotation up to 45° and 0.8–1.25× zoom on half the samples; loss skips 2 px either side of a road edge. The validation chips are the same 133. Validation IoU is not comparable with A51's (whole chips, no padding). The three changes run together, so a win does not say which one helped; separate runs would be needed for that.
+
+**A52 result (2026-12-22): a tie, v4 stays.** The Modal run `a52-mit_b5` (code `edf6706`) completed 12 + 5 epochs and cost $14.63 with its pilot. The candidate picked on the validation chips passed the road-free and DeepGlobe gates (DeepGlobe 0.639 against v4's 0.646), then was scored once against v4 with `apls_routable`:
+
+| Held-out set | v4 | A52 | A52 − v4, 95% CI |
+|---|---:|---:|---:|
+| SpaceNet Mumbai, 127 frozen chips | 0.617 | 0.626 | +0.009 [−0.016, +0.035] |
+| Kolkata, 400 images | 0.567 | 0.569 | +0.002 [−0.009, +0.012] |
+| Hyderabad, 400 images | 0.682 | 0.680 | −0.002 [−0.011, +0.007] |
+
+Historical `apls` and IoU also tied. Fixing the three recipe faults together gave no measurable gain, so they are unlikely to be the main limit on v4. The frozen chips have now been used for A52 and must not be used to tune it further.
