@@ -337,10 +337,12 @@ def mask_to_apls_graph_aniso(mask01: np.ndarray, eff_x: float, eff_y: float):
     )
 
 
-def chip_apls(pred_g, gt_g, n_samples: int = GATE_N_SAMPLES, tol_m: float = 15.0) -> float:
+def chip_apls(pred_g, gt_g, n_samples: int = GATE_N_SAMPLES, tol_m: float = 15.0,
+              metric: str = "apls") -> float:
     """APLS of a predicted graph vs the GT graph, with the same guards as
     ``apls_eval.tile_apls``: GT<2 nodes -> NaN (skip); GT has roads but pred has
-    none -> 0.0 (worst)."""
+    none -> 0.0 (worst). ``metric="apls_routable"`` leaves out pairs with no route in
+    their own graph (see ``apls``); the registered gates keep the default."""
     from src.pipeline.p3_analysis.apls import apls
 
     if gt_g.number_of_nodes() < 2:
@@ -350,7 +352,7 @@ def chip_apls(pred_g, gt_g, n_samples: int = GATE_N_SAMPLES, tol_m: float = 15.0
     return apls(
         gt_g, pred_g, coordinate_system="projected",
         n_samples=n_samples, tol_m=tol_m,
-    )["apls"]
+    )[metric]
 
 
 def v32_chip_graph(model, bands: np.ndarray, thr: float, eff_x: float, eff_y: float,

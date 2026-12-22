@@ -1,9 +1,9 @@
-"""A51: train the road segmenter on Modal (no laptop needed once launched).
+"""A51/A52: train the road segmenter on Modal (no laptop needed once launched).
 
 Two stages with ``finetune.finetune`` on an A100:
 
 1. **Foundation** -- ImageNet-initialised encoder (default MiT-B5 + SCSE U-Net),
-   DeepGlobe + SpaceNet-5 Mumbai train split (x2, road-free tiles included) + the
+   DeepGlobe + SpaceNet-5 Mumbai train split (x8 crops, road-free chips included) + the
    local city-grid corpora, warm-up + cosine LR, gradient clipping, grayscale/gamma
    augmentation.
 2. **Re-anchor** -- SpaceNet-only fine-tune with a DeepGlobe anchor, so the final
@@ -23,9 +23,16 @@ revision per launch), per-stage summaries and done-markers go to
 run directory recorded with a different recipe or data before any GPU is billed;
 a restarted run resumes.
 
-    python -m modal run deploy/modal_train.py --pilot                # -> a51-mit_b5-pilot (~cost/speed check)
-    python -m modal run --detach deploy/modal_train.py               # -> a51-mit_b5 (full run)
-    python -m modal volume get trace-train-runs a51-mit_b5 models/a51
+A52 changes three things against A51: SpaceNet is read as whole 780 px chips and cropped
+at random (A51's fixed 512 px tiles were 42% black padding), training also rotates and
+zooms, and the loss skips a 2 px band at road edges. Build and upload the chips once:
+
+    python -m src.pipeline.p1_segment.build_spacenet_data --tile-size 780 --out data/raw/spacenet/dg_chips
+    python -m modal volume put trace-train-data data/raw/spacenet/dg_chips /spacenet/dg_chips
+
+    python -m modal run deploy/modal_train.py --pilot                # -> a52-mit_b5-pilot (~cost/speed check)
+    python -m modal run --detach deploy/modal_train.py               # -> a52-mit_b5 (full run)
+    python -m modal volume get trace-train-runs a52-mit_b5 models/a52
 """
 from __future__ import annotations
 
@@ -35,7 +42,7 @@ GRID_CITIES = ("mumbai", "bengaluru", "delhi", "chennai", "ahmedabad", "jaipur",
                "bhubaneswar", "patna", "guwahati")   # training cities
 TEST_ONLY = ("kolkata", "hyderabad")        # never trained on, never uploaded to the training volume
 assert not set(GRID_CITIES) & set(TEST_ONLY)
-SOURCES = {"spacenet": "/data/spacenet/dg_format", "deepglobe": "/data/deepglobe/train",
+SOURCES = {"spacenet": "/data/spacenet/dg_chips", "deepglobe": "/data/deepglobe/train",
            **{c: f"/data/{c}_grid/dg_format" for c in GRID_CITIES}}
 data = modal.Volume.from_name("trace-train-data", create_if_missing=True)
 runs = modal.Volume.from_name("trace-train-runs", create_if_missing=True)
@@ -48,6 +55,7 @@ ASSETS = {"heldout_manifest": "data/sample/spacenet_mumbai_heldout_chips.json",
 def recipe(encoder: str = "mit_b5", pilot: bool = False) -> dict:
     """Everything that defines the experiment; one run directory holds one recipe."""
     return {
+        "spacenet_corpus": "dg_chips",            # whole chips; A51 recorded no key (dg_format tiles)
         "encoder": encoder, "pilot": pilot, "seed": 2026, "grid_cities": list(GRID_CITIES),
         "pilot_cap": 400 if pilot else None,      # tiles per source: speed/cost check only
         # Fresh draw per city per epoch: every city counts equally and the epoch size is fixed
@@ -55,13 +63,15 @@ def recipe(encoder: str = "mit_b5", pilot: bool = False) -> dict:
         "grid_per_city": 400 if pilot else 3000,
         "common": {"deepglobe_val": 200, "image_size": 512, "batch_size": 8, "num_workers": 8,
                    "grayscale_p": 0.7, "occlusion": True, "cldice_weight": 0.0,
-                   "cosine": True, "max_grad_norm": 1.0},
+                   "cosine": True, "max_grad_norm": 1.0,
+                   "rotate_zoom": True, "edge_ignore_px": 2},
         # From ImageNet the DeepGlobe guard is relative to an untrained init, so it cannot
         # bind; DeepGlobe is a training source here (all of train minus the val tiles).
-        "stage1": {"finetune_oversample": 2, "deepglobe_subset": 100_000, "deepglobe_iou_tolerance": 1.0,
+        # One chip replaces four tiles, so x8 / x4 keep the epoch size of A51's x2 / x1.
+        "stage1": {"finetune_oversample": 8, "deepglobe_subset": 100_000, "deepglobe_iou_tolerance": 1.0,
                    "lr": 2.0e-4, "encoder_lr_scale": 0.35, "epochs": 1 if pilot else 12, "warmup_epochs": 1},
         # SpaceNet re-anchor with a DeepGlobe anchor and a real forget guard.
-        "stage2": {"finetune_oversample": 1, "deepglobe_subset": 2000, "deepglobe_iou_tolerance": 0.03,
+        "stage2": {"finetune_oversample": 4, "deepglobe_subset": 2000, "deepglobe_iou_tolerance": 0.03,
                    "lr": 1.0e-4, "encoder_lr_scale": 0.1, "epochs": 1 if pilot else 5, "warmup_epochs": 0,
                    "save_every_epoch": True},
     }
@@ -192,14 +202,14 @@ def train(run: str, spec: dict) -> None:
     sn_dir = Path(SOURCES["spacenet"])
     chips = sorted({chip_of(p.name) for p in sn_dir.glob("*_sat.jpg")})
     held = load_or_make_heldout(chips, Path("/root/data/sample/spacenet_mumbai_heldout_chips.json"))
-    # Road-free tiles stay in (train and validation): the model must learn what no road
+    # Road-free chips stay in (train and validation): the model must learn what no road
     # looks like, and validation must be able to see invented roads.
     sp_train = train_pairs(sn_dir, held, min_road_fraction=0.0)
     cities = {c: pair_deepglobe(f"/data/{c}_grid/dg_format") for c in spec["grid_cities"]}
     if spec["pilot_cap"]:
         sp_train = sp_train[: spec["pilot_cap"]]
         cities = {c: p[: spec["pilot_cap"]] for c, p in cities.items()}
-    print(f"A51 {run}: encoder {spec['encoder']} | SpaceNet train {len(sp_train)} (held-out {len(held)} reserved) | "
+    print(f"{run}: encoder {spec['encoder']} | SpaceNet train {len(sp_train)} (held-out {len(held)} reserved) | "
           + " | ".join(f"{c} {len(p)}" for c, p in cities.items())
           + f" | {spec['grid_per_city']} per city per epoch", flush=True)
 
@@ -235,7 +245,7 @@ def train(run: str, spec: dict) -> None:
     stop.set()
     runs.commit()
     release_run(locks, run)
-    print(f"A51 {run} DONE -> candidates {candidates}", flush=True)
+    print(f"{run} DONE -> candidates {candidates}", flush=True)
 
 
 @app.local_entrypoint()
@@ -249,7 +259,7 @@ def main(run: str = "", encoder: str = "mit_b5", pilot: bool = False,
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
 
-    run = run or f"a51-{encoder}"
+    run = run or f"a52-{encoder}"
     if pilot and not run.endswith("-pilot"):      # a pilot never shares a full run's directory
         run += "-pilot"
     spec = recipe(encoder, pilot)
