@@ -99,7 +99,7 @@ def test_apls_oneway_reuses_shortest_paths_by_source(monkeypatch):
 
     monkeypatch.setattr(nx, "single_source_dijkstra_path_length", counted)
 
-    assert _apls_oneway(graph, graph, snap, n_samples, "length_m", seed) == 1.0
+    assert _apls_oneway(graph, graph, snap, n_samples, "length_m", seed) == (1.0, 1.0)
     assert calls == expected_calls
 
 
@@ -142,3 +142,24 @@ def test_apls_rejects_implicit_or_invalid_coordinate_mode():
                 _line_graph(), _line_graph(),
                 coordinate_system="geographic", tol_m=tol_m,
             )
+
+
+def test_routable_apls_ignores_pairs_the_truth_cannot_route():
+    """A fragmented truth matched exactly is a perfect answer; a broken real route is not."""
+    gt = _line_graph(8)
+    gt.remove_edge(3, 4)                 # the truth itself is in two pieces
+    kwargs = dict(coordinate_system="geographic", n_samples=400, tol_m=20.0)
+    same = apls(gt, gt.copy(), **kwargs)
+    assert same["apls"] < 0.7 and same["apls_routable"] == pytest.approx(1.0)
+
+    broken = gt.copy()
+    broken.remove_edge(1, 2)
+    assert apls(gt, broken, **kwargs)["apls_routable"] < 0.9
+
+
+def test_routable_apls_does_not_reward_a_tiny_connected_proposal():
+    gt = _line_graph(20)
+    prop = gt.copy()
+    prop.remove_edges_from([(i, i + 1) for i in range(2, 19)])
+    result = apls(gt, prop, coordinate_system="geographic", n_samples=400, tol_m=20.0)
+    assert result["apls_routable"] < 0.1

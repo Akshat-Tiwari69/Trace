@@ -121,3 +121,33 @@ def test_combo_loss_rejects_negative_sdt_bce_weight():
     from src.pipeline.p1_segment.losses import ComboLoss
     with pytest.raises(ValueError):
         ComboLoss(sdt_bce_weight=-1.0)
+
+
+def test_edge_ignore_skips_only_the_band_at_road_edges():
+    from src.pipeline.p1_segment.losses import ComboLoss
+
+    target = torch.zeros(1, 1, 32, 32)
+    target[..., 10:22] = 1.0                       # a 12 px road, edges at columns 10 and 22
+    logits = (target * 2 - 1) * 4
+    nudged = logits.clone()
+    nudged[..., 8:12] *= -1                        # wrong within 2 px of an edge
+    middle = logits.clone()
+    middle[..., 15:17] *= -1                       # wrong in the middle of the road
+    loose, strict = ComboLoss(edge_ignore_px=2), ComboLoss()
+    assert loose(nudged, target) == loose(logits, target)
+    assert strict(nudged, target) > strict(logits, target)
+    assert loose(middle, target) > loose(logits, target)
+    nudged.requires_grad_()
+    loose(nudged, target).backward()
+    assert not nudged.grad[..., 8:12].any()
+
+
+def test_edge_ignore_handles_road_free_and_all_edge_tiles():
+    from src.pipeline.p1_segment.losses import ComboLoss
+
+    logits = torch.zeros(1, 1, 16, 16, requires_grad=True)
+    checker = (torch.arange(16) % 2).float().expand(1, 1, 16, 16)
+    for target in (torch.zeros(1, 1, 16, 16), checker):
+        loss = ComboLoss(edge_ignore_px=2)(logits, target)
+        loss.backward()
+        assert torch.isfinite(loss) and torch.isfinite(logits.grad).all()

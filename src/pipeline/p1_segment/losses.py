@@ -122,12 +122,16 @@ def _lovasz_grad(gt_sorted: torch.Tensor) -> torch.Tensor:
     return jaccard
 
 
-def lovasz_hinge(logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """Binary Lovász-hinge loss, averaged over the batch. ``logits`` are raw."""
+def lovasz_hinge(logits: torch.Tensor, target: torch.Tensor,
+                 keep: torch.Tensor | None = None) -> torch.Tensor:
+    """Binary Lovász-hinge loss, averaged over the batch. ``logits`` are raw.
+    ``keep`` (same shape, bool) restricts the loss to those pixels."""
     losses = []
     for i in range(logits.size(0)):
         log_i = logits[i].reshape(-1)
         lab_i = target[i].reshape(-1)
+        if keep is not None:
+            log_i, lab_i = log_i[keep[i].reshape(-1)], lab_i[keep[i].reshape(-1)]
         if lab_i.numel() == 0:
             losses.append(log_i.sum() * 0.0)
             continue
@@ -163,6 +167,14 @@ def sdt_weight_map(target: torch.Tensor, w0: float = 4.0, sigma_px: float = 6.0)
     return torch.from_numpy(weight).to(device=target.device, dtype=torch.float32)
 
 
+def off_edge_mask(target: torch.Tensor, px: int) -> torch.Tensor:
+    """True where a pixel is more than ``px`` pixels from a road edge in ``target`` (A52)."""
+    size = 2 * px + 1
+    grown = F.max_pool2d(target, size, 1, px)
+    shrunk = -F.max_pool2d(-target, size, 1, px)
+    return grown == shrunk
+
+
 class ComboLoss(nn.Module):
     """Weighted BCE + soft-Dice + Lovász-hinge (+ optional soft-clDice / SDT-BCE).
 
@@ -172,12 +184,15 @@ class ComboLoss(nn.Module):
     (A41) is a cheaper topology proxy: when > 0 it is used directly as ``w0``
     in ``sdt_weight_map`` and the BCE term becomes an SDT-weighted BCE; all other
     terms are left exactly as configured — it does NOT zero Lovász/clDice (A9's
-    postmortem confound).
+    postmortem confound). ``edge_ignore_px`` (A52): when > 0, BCE, Dice and Lovász skip
+    the pixels within that distance of a label edge -- labels are centrelines painted a
+    fixed 6 m wide, so their exact edge is not evidence.
     """
 
     def __init__(self, bce_weight: float = 0.4, dice_weight: float = 0.4,
                  lovasz_weight: float = 0.2, cldice_weight: float = 0.0,
-                 cldice_iters: int = 3, sdt_bce_weight: float = 0.0, eps: float = 1e-7) -> None:
+                 cldice_iters: int = 3, sdt_bce_weight: float = 0.0, eps: float = 1e-7,
+                 edge_ignore_px: int = 0) -> None:
         super().__init__()
         for w in (bce_weight, dice_weight, lovasz_weight, cldice_weight, sdt_bce_weight):
             if w < 0.0:
@@ -188,6 +203,7 @@ class ComboLoss(nn.Module):
         self.cldice_weight = cldice_weight
         self.cldice_iters = cldice_iters
         self.sdt_bce_weight = sdt_bce_weight
+        self.edge_ignore_px = edge_ignore_px
         self.eps = eps
         self.bce = nn.BCEWithLogitsLoss()
         self.bce_none = nn.BCEWithLogitsLoss(reduction="none")
@@ -195,21 +211,27 @@ class ComboLoss(nn.Module):
     def forward(self, logits: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         target = target.float()
         total = logits.sum() * 0.0  # zero with the right device/dtype/graph
+        keep = off_edge_mask(target, self.edge_ignore_px) if self.edge_ignore_px else None
         if self.bce_weight:
             if self.sdt_bce_weight > 0.0:
                 weight = sdt_weight_map(target, w0=self.sdt_bce_weight)
-                bce = (self.bce_none(logits, target) * weight).mean()
+                bce = self.bce_none(logits, target) * weight
+            elif keep is not None:
+                bce = self.bce_none(logits, target)
             else:
                 bce = self.bce(logits, target)
+            # a mean over the kept pixels; clamp: a batch can in principle be all edge
+            bce = bce.mean() if keep is None else (bce * keep).sum() / keep.sum().clamp(min=1)
             total = total + self.bce_weight * bce
         probs = torch.sigmoid(logits)
         if self.dice_weight:
-            inter = (probs * target).sum(dim=(1, 2, 3))
-            denom = probs.sum(dim=(1, 2, 3)) + target.sum(dim=(1, 2, 3))
+            p, y = (probs, target) if keep is None else (probs * keep, target * keep)
+            inter = (p * y).sum(dim=(1, 2, 3))
+            denom = p.sum(dim=(1, 2, 3)) + y.sum(dim=(1, 2, 3))
             dice = (1.0 - (2 * inter + self.eps) / (denom + self.eps)).mean()
             total = total + self.dice_weight * dice
         if self.lovasz_weight:
-            total = total + self.lovasz_weight * lovasz_hinge(logits, target)
+            total = total + self.lovasz_weight * lovasz_hinge(logits, target, keep)
         if self.cldice_weight > 0.0:
             total = total + self.cldice_weight * soft_cldice(probs, target, self.cldice_iters)
         return total

@@ -3,7 +3,7 @@
 > **Source of truth for current ownership, active work, contracts, and locked decisions.**
 > Detailed experiment evidence belongs in `Evaluation.md` and `Research.md`; this file stays concise enough to route the next task correctly.
 
-**Last updated:** 2026-10-06 · **Phase:** maintenance + A50 data work · **Overall:** F12, OPS-3 and F13 are live at immutable commit `12d0a5c`; segmentation model `a4-roadseg-v4` is live on Modal; multi-city grid corpus (A50) in progress
+**Last updated:** 2026-12-22 · **Phase:** maintenance + A50 data work · **Overall:** F12, OPS-3 and F13 are live at immutable commit `12d0a5c`; segmentation model `a4-roadseg-v4` is live on Modal; multi-city grid corpus (A50) in progress
 
 ---
 
@@ -13,7 +13,7 @@
 
 | Owner | Scope | Current next task |
 |---|---|---|
-| **Akshat** | Everything: `src/pipeline/` (P1–P3), `src/app/`, `web/`, data tooling, notebooks, deployment, shared configuration and docs | A50 — gated retrain on the Mumbai grid corpus |
+| **Akshat** | Everything: `src/pipeline/` (P1–P3), `src/app/`, `web/`, data tooling, notebooks, deployment, shared configuration and docs | A52 — build and upload the whole-chip corpus, then run the retrain on Modal (needs owner go-ahead) |
 
 ---
 
@@ -147,6 +147,7 @@ Status: ✅ done · 🔄 active · ⏳ ready · 🔒 blocked · ⏸ parked/super
 | **A50** | 🔄 | Scripted Greater Mumbai 1024 m grid corpus (replaces a manual QGIS tiling project) | Akshat | — | Pipeline + tests merged; 127-chip label-agreement check recorded; city build run locally; v3.2 recipe + `--extra-train-dirs` retrain gated on the current-scorer chip APLS |
 | **R34** | ✅ | Release `a4-roadseg-v4` (A51) to production | Akshat | A51 | Pre-release asset + checksum; Modal staging run on the production image matches local inference (2 boundary pixels); production deploy; live upload; promoted to Latest; docs point at v4 |
 | **R33** | ✅ | Release `a4-roadseg-v3.3` (A50d) to production | Akshat | A50 | Release asset + checksum published; Modal staging run pixel-identical to local; production deploy; live upload returns threshold 0.50 and a finished analysis; docs point at v3.3 |
+| **A52** | 🔄 | Fix the routing score and the training recipe faults found in v4, then retrain | Akshat | A51 | `apls_routable` added and used for selection; whole-chip crops, rotation/zoom and edge-tolerant loss tested; Modal run scored against v4 with `apls_routable` on the frozen chips, once, on the selected candidate |
 | **A51** | ✅ | Train MiT-B5 from ImageNet on Modal with everything learned so far (result: best model on every metric; research-only, restricted data) | Akshat | A50 | `deploy/modal_train.py` pilot passes end to end; review fixes (atomic checkpoints, run record + CPU pre-flight, seeded init/augmentation, road-free tiles kept, pooled val IoU, per-epoch candidates picked by validation-chip APLS, DeepGlobe vs v3.3) tested; full run scored on the 127 chips, held-out IoU and Kolkata vs v3.3/A50e |
 | **X1** | ✅ | Final backup demo capture | Akshat | F9, O1, O2, F13 deployed | Live `12d0a5c` capture of the sample flow and a cold-start browser upload: 9 screenshots, both exports, `capture.json` and `x1-demo.webm` (SHA-256 `498bd8fd…c91fb8ee`) under ignored `.tmp/x1/20260929T1642Z/` |
 
@@ -222,6 +223,11 @@ flowchart LR
 ---
 
 ## §10 · Daily Log
+
+**2026-12-22 (Akshat — A52: why v4 falls short, and the fixes)**
+
+- Measured v4 on validation and trained Mumbai chips (`Evaluation.md` A52): it finds 95% of major roads on both but 76%/86% of smaller ones, and scores well short of a perfect mask even on trained chips. The routing score gave 0 to pairs with no route in the ground truth itself; `apls_routable` fixes that beside the unchanged `apls`. Under it v4's lead over v3.3 on the validation chips is +0.034 with a CI that touches zero.
+- `modal_train.py` now defines A52: whole chips instead of 42%-padded tiles, rotation/zoom, and a loss that skips road edges. Not run yet: it needs the whole-chip corpus uploaded and GPU spend approved.
 
 **2026-10-06 (Akshat — C5: Panaji out of the app)**
 
