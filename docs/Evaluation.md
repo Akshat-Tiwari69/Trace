@@ -305,3 +305,67 @@ A51 minus A50e: chips +0.0295 [+0.0124, +0.0466], Kolkata APLS +0.0814, Hyderaba
 **Gap bridging (P2 healing) on the chip graphs (2026-10-06).** The chip gate scores the raw skeleton graph; production P2 (`construct_graph`) also prunes, heals gaps (distance/angle/crossing guards plus a 0.3 probability-corridor check) and simplifies. Variants were compared on the A51 validation chips and the pre-registered pick (highest A51 validation APLS) was P2 with `gap_max_m=80` (production default 40); that variant alone was then scored once on the 127 frozen chips: A51 0.3839 → **0.3932** (+0.0093, CI [+0.0045, +0.0153]); v3.3 0.3375 → 0.3518 (+0.0142, CI [+0.0089, +0.0200]); A51 minus v3.3 with both healed +0.0414 (CI [+0.0237, +0.0590]). Healing helps both models a little (less for A51, which leaves fewer gaps) and does not change the ranking; topology gaps are not the main limit. The production gap distance stays at 40 m pending the 40-vs-80 m validation comparison.
 
 **Released as `a4-roadseg-v4` (2026-10-06, owner decision).** `road_v4.pt` (stage 1, threshold 0.55), SHA-256 `5daf088a4fd0a57041db84e1513df173a16088bf80dd76adc60185cfce0b05f3`. A Modal staging run on the production image (torch 2.4.1, smp 0.3.4, T4) verified the checksum; its mask on a public DeepGlobe test tile differed from local inference (torch 2.12) on 2 of 1,048,576 pixels, both at probability 0.5499 against the 0.55 threshold.
+
+## A52 diagnosis of v4 and routing-score fix (2026-12-22)
+
+Data: the 85 scorable A51 *validation* chips and 66 scorable chips drawn at random (seed 1) from the A51 *training* chips, SpaceNet-5 Mumbai, v4 at its own threshold on the deployed inference path. The frozen 127 chips were not used.
+
+**Scorer.** `apls` scores a sampled pair 0 when the source graph itself has no route for it, so ground truth scored against itself averages only 0.587. `apls()` now also returns `apls_routable`, which leaves those pairs out, as the SpaceNet metric does. `apls` is unchanged, so every number above and the registered A46 gate still hold; `val_apls_select` ranks by `apls_routable` from A52 on. The two are not comparable with each other.
+
+| 85 validation chips | Ground truth vs itself | v3.3 | v4 | v4 − v3.3, 95% CI |
+|---|---:|---:|---:|---|
+| `apls` (historical) | 0.5871 | 0.3160 | 0.3545 | +0.0385 [+0.0134, +0.0680] |
+| `apls_routable` | 1.0000 | 0.5640 | 0.5978 | +0.0338 [−0.0005, +0.0705] |
+
+On these chips v4's lead over v3.3 is no longer confidently above zero under the corrected score. v4 is re-scored with `apls_routable` on the 127 chips and unseen cities under the A52 result below; v3.3 is not.
+
+**Where v4 loses** (`apls_routable`; road length found within 5 m):
+
+| | Unseen chips (85) | Trained chips (66) |
+|---|---:|---:|
+| Routing score | 0.598 | 0.698 |
+| Same graph step on a perfect mask | 0.885 | 0.886 |
+| Motorway, primary and secondary roads found | 95% | 95% |
+| Smaller roads found | 76% | 86% |
+| Predicted road length near a labelled road | 84% | 92% |
+
+Trained minus unseen: +0.101, 95% CI [+0.034, +0.167] (different chips, so difficulty may differ). Most of the shortfall to 0.885 remains on trained chips, which points at the recipe and labels before data volume. The encoder's share is not isolated: v4 changed encoder, initialisation, cities and road-free tiles together. By eye, many errors are label ambiguity (yards, lanes around buildings, visible roads without a label).
+
+**Recipe faults found.** (1) A 780 px chip cut into fixed 512 px tiles is 42% black padding. (2) Labels are centrelines painted 6 m wide: a perfect mask shifted by 2 m scores IoU 0.69. (3) Training used only flips and 90° turns. Feeding v4 0.375 m pixels without retraining did not help (37 chips, −0.032, CI [−0.091, +0.020]), and thresholds of 0.2–0.4 were not better on unseen chips.
+
+**A52 protocol.** `deploy/modal_train.py` keeps A51's encoder, cities, epoch size and selection gates and changes: whole 780 px chips with random 512 px crops; rotation up to 45° and 0.8–1.25× zoom on half the samples; loss skips 2 px either side of a road edge. The validation chips are the same 133. Validation IoU is not comparable with A51's (whole chips, no padding). The three changes run together, so a win does not say which one helped; separate runs would be needed for that.
+
+**A52 result (2026-12-22): a tie, v4 stays.** The Modal run `a52-mit_b5` (code `edf6706`) completed 12 + 5 epochs and cost $14.63 with its pilot. The candidate picked on the validation chips passed the road-free and DeepGlobe gates (DeepGlobe 0.639 against v4's 0.646), then was scored once against v4 with `apls_routable`:
+
+| Held-out set | v4 | A52 | A52 − v4, 95% CI |
+|---|---:|---:|---:|
+| SpaceNet Mumbai, 127 frozen chips | 0.617 | 0.626 | +0.009 [−0.016, +0.035] |
+| Kolkata, 400 images | 0.567 | 0.569 | +0.002 [−0.009, +0.012] |
+| Hyderabad, 400 images | 0.682 | 0.680 | −0.002 [−0.011, +0.007] |
+
+Historical `apls` and IoU also tied. Fixing the three recipe faults together gave no measurable gain, so they are unlikely to be the main limit on v4. The frozen chips have now been used for A52 and must not be used to tune it further.
+
+**What v4 misses, and what the labels can support (2026-12-22).** All numbers are `apls_routable` on the 85 validation chips; the frozen chips were not used. A length-weighted random sample of 80 missed stretches of smaller roads (at least 16 m long, more than 5 m from a v4 centreline; 340 such stretches, 19.8 km) was classified by eye by one reader (Claude), so treat the shares as rough:
+
+| Missed stretch | Count | Share of sampled length |
+|---|---:|---:|
+| Lane, yard or parking around buildings | 34 | 44% |
+| No road visible at the label (trees, deep shadow, roofs) | 26 | 35% |
+| Clear road, a real miss | 15 | 17% |
+| Label drawn beside a road v4 found | 5 | 5% |
+
+OpenStreetMap (through the Overture Maps 2026-12-16 release) gives a second, independently drawn map: under 0.1% of label vertices coincide with one of its vertices. On the 82 chips scorable against both, the OSM map scores 0.455 against the SpaceNet labels while v4 scores 0.589 (+0.133, CI [+0.095, +0.172]). OSM is newer and maps more small lanes, so part of that gap is date and road definition.
+
+No free inference change beat v4's 0.598:
+
+| Variant (best setting tried) | Score | Against v4, 95% CI |
+|---|---:|---:|
+| Average with v3.3 | 0.608 | +0.010 [−0.012, +0.031] |
+| Threshold 0.50 | 0.602 | +0.004 [−0.004, +0.014] |
+| Add OSM roads v4 half-sees | 0.599 | +0.002 [−0.008, +0.012] |
+| Add all OSM roads v4 lacks, service roads left out | 0.541 | −0.056 [−0.084, −0.030] |
+| Join gaps along the probability map | 0.585 | −0.013 [−0.031, +0.004] |
+| Whole chip in one view | 0.577 | −0.021 [−0.053, +0.007] |
+| Whole chip with shadows brightened (gamma 0.6) | 0.578 | −0.020 [−0.050, +0.007] |
+
+Each row is the best of several settings on the same chips, so even the positive ones are optimistic.

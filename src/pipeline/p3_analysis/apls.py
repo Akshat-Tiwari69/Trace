@@ -151,8 +151,15 @@ def _snap_map(
     return out
 
 
-def _apls_oneway(src, dst, snap: dict, n_samples: int, weight: str, seed: int) -> float:
-    """Mean path-length-similarity for sampled ``src`` pairs routed through ``dst``."""
+def _apls_oneway(
+    src, dst, snap: dict, n_samples: int, weight: str, seed: int
+) -> tuple[float, float]:
+    """Mean path-length-similarity for sampled ``src`` pairs routed through ``dst``.
+
+    Returns ``(over all sampled pairs, over routable pairs only)``. A pair with no
+    route in ``src`` itself says nothing about ``dst``: the first mean scores it 0,
+    the second leaves it out.
+    """
     import networkx as nx
 
     nodes = list(src.nodes)
@@ -160,7 +167,7 @@ def _apls_oneway(src, dst, snap: dict, n_samples: int, weight: str, seed: int) -
         # A <2-node graph can't support any routing claim — that's a failure of
         # the graph, not a perfect score.
         print("[apls] WARNING: <2 nodes in one direction — scoring 0.0")
-        return 0.0
+        return 0.0, 0.0
     rng = random.Random(seed)
     pairs = [rng.sample(nodes, 2) for _ in range(n_samples)]
     src_groups: dict = {}
@@ -190,7 +197,8 @@ def _apls_oneway(src, dst, snap: dict, n_samples: int, weight: str, seed: int) -
     if skipped > n_samples // 2:
         print(f"[apls] WARNING: {skipped}/{n_samples} sampled pairs unreachable — "
               "effective sample is small; treat this score with caution")
-    return sum(contribs) / n_samples
+    total, routable = sum(contribs), n_samples - skipped
+    return total / n_samples, total / routable if routable else 0.0
 
 
 def _reachable_pair_fraction(graph) -> float:
@@ -203,6 +211,10 @@ def _reachable_pair_fraction(graph) -> float:
     reachable = sum(len(component) * (len(component) - 1)
                     for component in nx.connected_components(graph))
     return reachable / (n * (n - 1))
+
+
+def _harmonic(a: float, b: float) -> float:
+    return 0.0 if (a + b) == 0 else 2 * a * b / (a + b)
 
 
 def apls(
@@ -222,6 +234,12 @@ def apls(
     coordinates to local metres, while ``projected`` uses x/y as metres directly.
     No coordinate-magnitude guessing is permitted. Both graphs are densified to
     ≈``interval_m`` spacing first. Returns the two one-way scores and harmonic mean.
+
+    ``apls`` scores a sampled pair 0 when the source graph itself has no route for it,
+    so a fragmented ground truth scores below 1 even against itself (0.587 on average on
+    the A51 validation chips); it is kept because every recorded result uses it.
+    ``apls_routable`` leaves those pairs out, as the SpaceNet metric does: 1.0 is always
+    reachable, and a proposal that breaks a real route still scores 0 for it (gt->prop).
     """
     if coordinate_system not in {"geographic", "projected"}:
         raise ValueError("coordinate_system must be 'geographic' or 'projected'")
@@ -238,6 +256,7 @@ def apls(
     if gt.number_of_nodes() == 0:
         return {
             "apls": 0.0,
+            "apls_routable": 0.0,
             "apls_gt_to_prop": 0.0,
             "apls_prop_to_gt": 0.0,
             **common,
@@ -247,6 +266,7 @@ def apls(
     if gt.number_of_nodes() >= 2 and prop.number_of_nodes() < 2:
         return {
             "apls": 0.0,
+            "apls_routable": 0.0,
             "apls_gt_to_prop": 0.0,
             "apls_prop_to_gt": 0.0,
             **common,
@@ -261,11 +281,11 @@ def apls(
 
     gt_to_prop = _snap_map(gt, prop, lon0, lat0, tol_m, coordinate_system)
     prop_to_gt = _snap_map(prop, gt, lon0, lat0, tol_m, coordinate_system)
-    a = _apls_oneway(gt, prop, gt_to_prop, n_samples, weight, seed)
-    b = _apls_oneway(prop, gt, prop_to_gt, n_samples, weight, seed)
-    harmonic = 0.0 if (a + b) == 0 else 2 * a * b / (a + b)
+    a, a_routable = _apls_oneway(gt, prop, gt_to_prop, n_samples, weight, seed)
+    b, b_routable = _apls_oneway(prop, gt, prop_to_gt, n_samples, weight, seed)
     return {
-        "apls": round(harmonic, 4),
+        "apls": round(_harmonic(a, b), 4),
+        "apls_routable": round(_harmonic(a_routable, b_routable), 4),
         "apls_gt_to_prop": round(a, 4),
         "apls_prop_to_gt": round(b, 4),
         **common,

@@ -1,4 +1,4 @@
-"""A51: pick a training run's release candidate by routing APLS on SpaceNet
+"""A51/A52: pick a training run's release candidate by routing APLS on SpaceNet
 *validation* chips, among candidates that do not invent roads or forget DeepGlobe
 relative to the deployed model.
 
@@ -17,12 +17,13 @@ deployed checkpoint therefore gate eligibility first:
   deployed model's v1 lineage may have seen some, which only biases this against the
   candidate). Fails if confidently worse by more than the stage-2 tolerance.
 
-The pick is the highest mean common-unit chip APLS among eligible candidates
+The pick is the highest mean common-unit chip APLS (``apls_routable``: pairs with no
+route in their own graph are left out) among eligible candidates
 (stage 1 + every kept stage-2 epoch, so stage 1 survives a re-anchor that does not
 help) -- never the frozen 127 held-out chips, which stay for the final comparison.
 
-    python -m modal volume get trace-train-runs a51-mit_b5 models/a51
-    python -m src.pipeline.p1_segment.val_apls_select models/a51
+    python -m modal volume get trace-train-runs a52-mit_b5 models/a52
+    python -m src.pipeline.p1_segment.val_apls_select models/a52
 """
 from __future__ import annotations
 
@@ -69,21 +70,25 @@ def check_assets(record: dict, files: dict[str, Path]) -> None:
 
 
 def validation_split(record: dict, corpus: Path | None = None, deepglobe: Path | None = None,
-                     manifest: Path | None = None) -> tuple[list[str], list, list]:
+                     manifest: Path | None = None, tiles: Path | None = None) -> tuple[list[str], list, list]:
     """The run's validation chips, Indian validation tiles and DeepGlobe validation
     tiles, rebuilt from local data exactly as ``deploy/modal_train.py`` built them;
-    refuses if the local data is not what the run trained on (the split would differ)."""
+    refuses if the local data is not what the run trained on (the split would differ).
+
+    The Indian tiles are always the frozen 512 px ``tiles`` of the validation chips (the
+    land-tile labels name them), also for a run that trained on whole chips."""
     from src.pipeline.p1_segment.eval_spacenet import (
-        DEFAULT_CORPUS, DEFAULT_MANIFEST, chip_of, load_or_make_heldout, train_pairs)
+        DEFAULT_CORPUS, DEFAULT_MANIFEST, chip_of, heldout_pairs, load_or_make_heldout, train_pairs)
     from src.pipeline.p1_segment.finetune import FineTuneConfig, gather_pairs
     from src.pipeline.p1_segment.provenance import dir_fingerprint
 
-    corpus = corpus or ROOT / DEFAULT_CORPUS
+    spec = record["recipe"]
+    tiles = tiles or ROOT / DEFAULT_CORPUS
+    corpus = corpus or tiles.with_name(spec.get("spacenet_corpus", tiles.name))
     deepglobe = deepglobe or ROOT / "data/raw/deepglobe/train"
     for name, path in (("spacenet", corpus), ("deepglobe", deepglobe)):
         if dir_fingerprint(path) != record["data"][name]:
             raise SystemExit(f"local {name} data differs from the run's; the validation split would not match")
-    spec = record["recipe"]
     chips = sorted({chip_of(p.name) for p in Path(corpus).glob("*_sat.jpg")})
     held = load_or_make_heldout(chips, manifest or ROOT / DEFAULT_MANIFEST)
     pairs = train_pairs(corpus, held, min_road_fraction=0.0)
@@ -92,7 +97,12 @@ def validation_split(record: dict, corpus: Path | None = None, deepglobe: Path |
     _, indian_val, dg_val = gather_pairs(FineTuneConfig(
         init_checkpoint="", finetune_pairs=pairs, deepglobe_dir=deepglobe, deepglobe_subset=0,
         deepglobe_val=spec["common"]["deepglobe_val"], seed=spec["seed"]))
-    return sorted({chip_of(Path(p[0]).name) for p in indian_val}), indian_val, dg_val
+    val_chips = sorted({chip_of(Path(p[0]).name) for p in indian_val})
+    if "spacenet_corpus" in spec:            # trained on whole chips
+        indian_val = heldout_pairs(tiles, val_chips)
+        if {chip_of(Path(p[0]).name) for p in indian_val} != set(val_chips):
+            raise SystemExit(f"{tiles} lacks tiles for some validation chips; the road-free check needs them")
+    return val_chips, indian_val, dg_val
 
 
 def road_free_tiles(indian_val: list, land_names: set[str]) -> list[tuple[tuple, str]]:
@@ -137,10 +147,10 @@ def chip_apls_scores(models: dict, chips: list[str], device: str) -> tuple[dict,
         gt = ce.adj_to_apls_graph(ce._geojson_adj(chip, transform), eff_x, eff_y)
         if gt.number_of_nodes() < 2:
             continue   # road-free chip: APLS undefined (the road-free check covers these)
-        ceilings[chip] = float(ce.chip_apls(gt, gt))
+        ceilings[chip] = float(ce.chip_apls(gt, gt, metric="apls_routable"))
         for name, (model, thr) in models.items():
             scores[name][chip] = float(ce.chip_apls(
-                ce.v32_chip_graph(model, bands, thr, eff_x, eff_y, device), gt))
+                ce.v32_chip_graph(model, bands, thr, eff_x, eff_y, device), gt, metric="apls_routable"))
         print(f"[{i}/{len(chips)}] {chip} " + " ".join(f"{n}={s[chip]:.3f}" for n, s in scores.items()),
               flush=True)
     return scores, ceilings
@@ -213,7 +223,7 @@ def main() -> None:
     eligible = [n for n in names if candidates[n]["eligible"]]
     # pre-registered: highest mean validation APLS among eligible candidates; ties -> earliest
     pick = max(eligible, key=lambda n: candidates[n]["val_apls_mean"]) if eligible else None
-    report = {"n_val_chips": len(chips), "n_apls_scored": len(ceilings),
+    report = {"apls_metric": "apls_routable", "n_val_chips": len(chips), "n_apls_scored": len(ceilings),
               "ceiling_mean": float(np.mean(list(ceilings.values()))),
               "n_road_free_tiles": {k: kinds.count(k) for k in ("land", "water", "no-data")},
               "deployed": DEPLOYED_CHECKPOINT, "fp_tolerance": FP_TOL, "land_fp_tolerance": LAND_FP_TOL,
