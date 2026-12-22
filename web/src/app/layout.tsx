@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 
+import { STAY_TIMER_SCRIPT } from "@/lib/stay-timer";
+
 import "./globals.css";
 
 const publicSans = localFont({
@@ -36,7 +38,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${publicSans.variable} ${fraunces.variable}`}>
-      <body>{children}</body>
+      <body>
+        {children}
+        <script dangerouslySetInnerHTML={{ __html: STAY_TIMER_SCRIPT }} />
+      </body>
     </html>
   );
 }
