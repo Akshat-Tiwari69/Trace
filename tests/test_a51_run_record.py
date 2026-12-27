@@ -201,3 +201,43 @@ def test_validation_split_refuses_local_data_that_differs_from_the_run(tmp_path)
     _pair(dg, "d_new")
     with pytest.raises(SystemExit, match="deepglobe data differs"):
         validation_split(record, sn, dg, tmp_path / "heldout.json")
+
+
+def test_whole_chip_run_keeps_the_split_and_checks_the_frozen_tiles(tmp_path):
+    # A52 trains on whole chips; its validation chips must match a tile run's, and the
+    # road-free check must still see the 512 px tiles the land labels name.
+    from src.pipeline.p1_segment.val_apls_select import validation_split
+
+    tiles, whole, dg = tmp_path / "dg_format", tmp_path / "dg_chips", tmp_path / "dg"
+    for chip in range(20):
+        _pair(whole, f"sn5mum_chip{chip}_r0_c0")
+        for rc in ("r0_c0", "r0_c1", "r1_c0", "r1_c1"):
+            _pair(tiles, f"sn5mum_chip{chip}_{rc}")
+    for i in range(6):
+        _pair(dg, f"d{i}")
+
+    def split(corpus, extra):
+        record = {"recipe": {"seed": 2026, "pilot_cap": None, "common": {"deepglobe_val": 2}, **extra},
+                  "data": {"spacenet": dir_fingerprint(corpus), "deepglobe": dir_fingerprint(dg)}}
+        return validation_split(record, deepglobe=dg, manifest=tmp_path / "heldout.json", tiles=tiles)
+
+    by_tile, by_chip = split(tiles, {}), split(whole, {"spacenet_corpus": "dg_chips"})
+    assert by_tile[0] == by_chip[0] and by_tile[2] == by_chip[2]
+    assert sorted(by_tile[1]) == sorted(by_chip[1]) and len(by_chip[1]) == 4 * len(by_chip[0])
+
+
+def test_a52_recipe_is_accepted_by_finetune_and_keeps_the_epoch_size():
+    pytest.importorskip("modal")
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deploy"))
+    from modal_train import SOURCES, recipe
+
+    from src.pipeline.p1_segment.finetune import FineTuneConfig
+
+    spec = recipe()
+    assert SOURCES["spacenet"].endswith("/" + spec["spacenet_corpus"])
+    for stage in ("stage1", "stage2"):
+        cfg = FineTuneConfig(init_checkpoint="x", **spec["common"], **spec[stage])
+        assert cfg.rotate_zoom and cfg.edge_ignore_px == 2
+    assert (spec["stage1"]["finetune_oversample"], spec["stage2"]["finetune_oversample"]) == (8, 4)

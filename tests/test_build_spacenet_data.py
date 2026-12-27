@@ -108,3 +108,14 @@ def test_missing_geojson_is_skipped(tmp_path):
     _write_chip(img_dir, tmp_path / "_throwaway", "chip2", with_road=True)
     n = convert_spacenet(img_dir, lbl_dir, out, buffer_m=8.0, scale=1.0, min_road_fraction=0.001)
     assert n >= 1                                    # chip1 converted, chip2 (no label) skipped
+
+
+def test_whole_chip_tile_has_no_padding(tmp_path):
+    """A52: --tile-size 780 keeps a 1300 px chip whole; 512 px tiles were 42% black padding."""
+    from src.pipeline.p1_segment.build_spacenet_data import convert_spacenet
+
+    img_dir, lbl_dir, out = tmp_path / "PS-RGB", tmp_path / "geojson_roads_speed", tmp_path / "out"
+    _write_chip(img_dir, lbl_dir, "chip1", with_road=True, size=1300)
+    assert convert_spacenet(img_dir, lbl_dir, out, tile_size=780) == 1
+    sat = np.asarray(Image.open(out / "sn5mum_chip1_r0_c0_sat.jpg"))
+    assert sat.shape == (780, 780, 3) and sat[-50:].mean() > 50 and sat[:, -50:].mean() > 50

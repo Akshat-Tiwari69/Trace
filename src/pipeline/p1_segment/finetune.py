@@ -75,6 +75,8 @@ class FineTuneConfig:
     occlusion: bool | str = True         # "heavy" = stronger occlusion aug (A8)
     cldice_weight: float = 0.1           # soft-clDice weight; 0 avoids its 8 GB skeletonize OOM (A12)
     sdt_bce_weight: float = 0.0          # A41 SDT-weighted BCE topology proxy; 0 = off
+    rotate_zoom: bool = False            # A52: free rotation + 0.8-1.25x zoom before the crop
+    edge_ignore_px: int = 0              # A52: loss skips pixels this close to a label edge; 0 = off
     num_workers: int = 0                 # DataLoader workers (0 = safe on low RAM, per A12)
     cosine: bool = False                 # A51: warm-up + cosine LR decay to 3% (False = constant LR)
     warmup_epochs: int = 0               # A51: linear warm-up length when cosine=True
@@ -329,7 +331,8 @@ def finetune(cfg: FineTuneConfig) -> dict:
         raise ValueError("extra_train_groups needs extra_per_group > 0, non-empty groups and crops_per_image=1")
     train_ds = RoadTileDataset(train_pairs + [pair for group in groups for pair in group],
                                build_train_transform(cfg.image_size, occlusion=cfg.occlusion,
-                                                     grayscale_p=cfg.grayscale_p),
+                                                     grayscale_p=cfg.grayscale_p,
+                                                     rotate_zoom=cfg.rotate_zoom),
                                crops_per_image=cfg.crops_per_image,
                                foreground_bias=cfg.foreground_bias)
     # Sampling (and per-city draws) comes from (seed, epoch) alone: a resume replays it exactly.
@@ -343,7 +346,7 @@ def finetune(cfg: FineTuneConfig) -> dict:
                               persistent_workers=cfg.num_workers > 0,
                               pin_memory=cfg.device != "cpu")
     loss_fn = ComboLoss(bce_weight=0.4, dice_weight=0.4, lovasz_weight=0.2, cldice_weight=cfg.cldice_weight,
-                       sdt_bce_weight=cfg.sdt_bce_weight)
+                       sdt_bce_weight=cfg.sdt_bce_weight, edge_ignore_px=cfg.edge_ignore_px)
     optimizer = _build_optimizer(model, cfg)
     scaler = torch.amp.GradScaler("cuda", enabled=(cfg.device != "cpu"))
 

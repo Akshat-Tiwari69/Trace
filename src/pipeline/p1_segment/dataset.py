@@ -36,7 +36,8 @@ def pair_deepglobe(root: str | Path) -> list[tuple[Path, Path]]:
     return pairs
 
 
-def build_train_transform(size: int = 256, occlusion: bool | str = True, grayscale_p: float = 0.0) -> Any:
+def build_train_transform(size: int = 256, occlusion: bool | str = True, grayscale_p: float = 0.0,
+                          rotate_zoom: bool = False) -> Any:
     """Training augmentation: flips/rotate/colour (+ optional occlusion), norm.
 
     ``occlusion`` controls the occlusion-simulation stack (task A8):
@@ -50,12 +51,20 @@ def build_train_transform(size: int = 256, occlusion: bool | str = True, graysca
     RGB luminance in tone/contrast response, not just colour, so decolorizing alone
     leaves a gap (measured −11 % on held-out for v3). Gamma augmentation stops the
     model leaning on RGB radiometry either.
+
+    ``rotate_zoom`` (A52): half the samples are also rotated by any angle up to 45 deg
+    (90 deg steps are covered by ``RandomRotate90``) and zoomed 0.8-1.25x before the
+    crop. Uncovered corners are mirrored, image and mask alike, never filled with black.
     """
     import albumentations as A
+    import cv2
     from albumentations.pytorch import ToTensorV2
 
     heavy = occlusion == "heavy"
+    warp = [A.Affine(rotate=(-45, 45), scale=(0.8, 1.25), border_mode=cv2.BORDER_REFLECT_101,
+                     p=0.5)] if rotate_zoom else []
     augs = [
+        *warp,
         A.RandomCrop(size, size) if size else A.NoOp(),
         A.HorizontalFlip(p=0.5),
         A.VerticalFlip(p=0.5),

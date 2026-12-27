@@ -98,7 +98,7 @@ def test_apls_scores_zero_when_nothing_is_reachable():
 
     src = nx.Graph()
     src.add_nodes_from(range(6))  # no edges: every sampled pair is unreachable
-    assert _apls_oneway(src, src, snap={}, n_samples=20, weight="length_m", seed=1) == 0.0
+    assert _apls_oneway(src, src, snap={}, n_samples=20, weight="length_m", seed=1) == (0.0, 0.0)
 
 
 def test_rank_table_requires_annotation_first():

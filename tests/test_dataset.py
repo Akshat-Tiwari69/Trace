@@ -99,3 +99,21 @@ def test_crops_per_image_multiplies_length(tmp_path):
     # indices beyond the number of pairs still wrap to a valid item
     image, mask = ds[7]
     assert image.shape == (3, 64, 64) and mask.shape == (1, 64, 64)
+
+
+def test_rotate_zoom_keeps_image_and_mask_aligned_without_black_corners():
+    import albumentations as A
+
+    mask = np.zeros((200, 200), np.uint8)
+    mask[:, 90:110] = 1
+    image = np.where(mask[..., None] > 0, 200, 100).astype(np.uint8).repeat(3, axis=2)
+    warp = next(t for t in build_train_transform(128, rotate_zoom=True).transforms if isinstance(t, A.Affine))
+    stream = A.Compose([warp, A.RandomCrop(128, 128)], seed=3)
+    changed = 0
+    for _ in range(20):
+        out = stream(image=image, mask=mask)
+        assert out["image"].min() >= 99                                  # mirrored, not filled with black
+        assert ((out["image"][..., 0] > 150) == (out["mask"] > 0)).mean() > 0.98
+        changed += len(np.unique(out["mask"], axis=0)) > 1               # no longer a straight vertical road
+    assert 0 < changed < 20
+    assert not any(isinstance(t, A.Affine) for t in build_train_transform(128).transforms)
