@@ -13,7 +13,7 @@
 
 | Owner | Scope | Current next task |
 |---|---|---|
-| **Akshat** | Everything: `src/pipeline/` (P1–P3), `src/app/`, `web/`, data tooling, notebooks, deployment, shared configuration and docs | A52 — trained and tied with v4, which stays live; next, agree a road definition and a checked test set before any further paid run |
+| **Akshat** | Everything: `src/pipeline/` (P1–P3), `src/app/`, `web/`, data tooling, notebooks, deployment, shared configuration and docs | A52 — trained and tied with v4, which stays live; checked road marks agree; any further paid run needs the owner's go-ahead |
 
 ---
 
@@ -224,6 +224,10 @@ flowchart LR
 ---
 
 ## §10 · Daily Log
+
+**2026-12-27 (Akshat — A52: checked road marks)**
+
+- Claude and Codex marked disputed roads on 85 validation chips and 40 of the frozen chips. Ignoring private lanes and unclear roads, neither A52 nor a v4 + A52 average beats v4 (`Evaluation.md` A52), so v4 stays and the average is not worth its double GPU time. The 40-chip set leans towards v4.
 
 **2026-12-22 (Akshat — A52: why v4 falls short, and the fixes)**
 

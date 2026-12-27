@@ -369,3 +369,18 @@ No free inference change beat v4's 0.598:
 | Whole chip with shadows brightened (gamma 0.6) | 0.578 | −0.020 [−0.050, +0.007] |
 
 Each row is the best of several settings on the same chips, so even the positive ones are optimistic.
+
+**Checked road marks (2026-12-27): v4 stays.** Claude and Codex marked disputed roads independently as road, no, or unclear. Public roads and drive-through lanes count; lanes, yards and parking serving one building are ignored, and so is any line still in dispute. Scores are `apls_routable`; `v4 + A52` averages the two probability maps at a 0.50 cut.
+
+| Images | v4 | A52 | v4 + A52 | v3.3 |
+|---|---:|---:|---:|---:|
+| 85 validation chips, original labels | 0.597 | 0.601 | 0.615 | — |
+| 85 validation chips, checked marks | 0.672 | 0.673 | 0.681 | — |
+| 40 of the frozen 127, original labels | 0.640 | 0.653 | 0.650 | 0.588 |
+| 40 of the frozen 127, checked marks | 0.770 | 0.747 | 0.751 | 0.681 |
+
+On the 40 checked chips the differences from v4 are A52 −0.023 [−0.045, −0.001], average −0.019 [−0.037, −0.002] and v3.3 −0.089 [−0.129, −0.052]. On the 85 validation chips no difference is clearly above chance.
+
+- **Agreement.** On the 40 chips the two readers gave the same mark to 72% of 887 lines (Cohen's kappa 0.46): 15 road, 205 no, 417 unclear. The other 250 are treated as unclear. On the validation chips they agreed on 316 of 431 stretches; a second look by Claude alone settled 57 more and 58 are ignored.
+- **The 40-chip set leans towards v4.** Its candidate lines came from the labels, v4's own drawings and OpenStreetMap, and labels v4 found were accepted without a check. Forgiving every model's misses on those labels (a check added after seeing the scores) gives A52 −0.023 [−0.053, +0.008] and the average −0.026 [−0.047, −0.003]. Read it as "not shown to be better than v4", not as proof that A52 is worse.
+- **What is left to gain.** Repairing all of v4's missed small roads would add 0.130 on the validation chips, but only part of that is clearly visible road. On the 10 agreed visible roads among the labels v4 missed in the 40 chips, v4 draws 23% of the length and A52 73%; they were picked from v4's misses, so this shows such roads can be learned, not that A52 is better overall.
